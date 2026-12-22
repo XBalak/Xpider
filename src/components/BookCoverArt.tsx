@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { ComicItem } from '../types/models';
 import { RADII, TYPOGRAPHY } from '../theme/tokens';
 import { normalizeFileUri } from '../services/mediaCache';
+import { useXpiderStore } from '../store/useXpiderStore';
 
 interface BookCoverArtProps {
   item: ComicItem;
@@ -20,10 +21,19 @@ export function BookCoverArt({
   showBadge = true,
 }: BookCoverArtProps) {
   const [failedUri, setFailedUri] = useState<string | null>(null);
+  const recoverMissingCover = useXpiderStore(
+    state => state.recoverMissingCover,
+  );
   const coverUri = item.coverCachePath
     ? normalizeFileUri(item.coverCachePath)
     : null;
   const showImage = Boolean(coverUri && coverUri !== failedUri);
+
+  useEffect(() => {
+    if (!coverUri && failedUri !== null) {
+      setFailedUri(null);
+    }
+  }, [coverUri, failedUri]);
 
   const [base, mid, dark] = item.coverPalette;
   const isLightBase = isColorLight(base);
@@ -42,7 +52,10 @@ export function BookCoverArt({
           source={{ uri: coverUri }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
-          onError={() => setFailedUri(coverUri)}
+          onError={() => {
+            setFailedUri(coverUri);
+            recoverMissingCover(item.id);
+          }}
         />
       ) : (
         <>

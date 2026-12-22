@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  BackHandler,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,7 +17,7 @@ import {
   TYPOGRAPHY,
 } from '../theme/tokens';
 import { useXpiderStore } from '../store/useXpiderStore';
-import { formatFileSize } from '../services/formatUtils';
+import { TipsScreen } from './TipsScreen';
 
 export function SettingsScreen() {
   const { theme, effectiveThemeId, warmthLevel, dimnessLevel } = useTheme();
@@ -46,18 +47,23 @@ export function SettingsScreen() {
   const addWatchedFolder = useXpiderStore(state => state.addWatchedFolder);
   const removeWatchedFolder = useXpiderStore(state => state.removeWatchedFolder);
   const pickAndOpenCbrFile = useXpiderStore(state => state.pickAndOpenCbrFile);
-  const clearCache = useXpiderStore(state => state.clearCache);
 
-  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
+  const [showTips, setShowTips] = useState(false);
 
-  const handleClearCache = async () => {
-    const freed = await clearCache();
-    setCacheNotice(
-      freed > 0
-        ? `Cleared ${formatFileSize(freed)} of cached pages & covers.`
-        : 'Cache is already empty.',
-    );
-  };
+  useEffect(() => {
+    if (!showTips) {
+      return;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setShowTips(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [showTips]);
+
+  if (showTips) {
+    return <TipsScreen onBack={() => setShowTips(false)} />;
+  }
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
@@ -66,7 +72,7 @@ export function SettingsScreen() {
           Settings
         </Text>
         <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Eye comfort, .cbr comic folders & cache
+          Eye comfort, .cbr comic folders &amp; tips
         </Text>
       </View>
 
@@ -332,7 +338,7 @@ export function SettingsScreen() {
             { color: theme.textSecondary },
           ]}
         >
-          Cache & About
+          About &amp; Help
         </Text>
         <View
           style={[
@@ -344,17 +350,20 @@ export function SettingsScreen() {
             Xpider • Personal offline .cbr comic reader. Zero internet
             permission, zero ads, zero extra scanners.
           </Text>
-          {cacheNotice ? (
-            <Text style={[styles.rowDesc, { color: theme.accent }]}>
-              {cacheNotice}
-            </Text>
-          ) : null}
           <Pressable
-            onPress={() => handleClearCache()}
-            style={[styles.outlineBtn, { borderColor: theme.border }]}
+            onPress={() => setShowTips(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Open Tips and Fixes"
+            style={({ pressed }) => [
+              styles.outlineBtn,
+              {
+                borderColor: theme.border,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
           >
             <Text style={[styles.outlineBtnText, { color: theme.textPrimary }]}>
-              Clear Cached Pages & Covers
+              Tips &amp; Troubleshooting →
             </Text>
           </Pressable>
         </View>

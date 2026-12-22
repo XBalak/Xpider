@@ -28,6 +28,7 @@ import {
 } from '../services/libraryScanner';
 import {
   ComicMetadataResult,
+  fetchComicMetadata,
   hydrateComicsMetadata,
 } from '../services/mediaCache';
 
@@ -75,6 +76,7 @@ interface XpiderState {
   pickAndOpenCbrFile: () => Promise<void>;
   runScan: () => Promise<void>;
   updateItemMetadata: (itemId: string, metadata: ComicMetadataResult) => void;
+  recoverMissingCover: (itemId: string) => void;
   clearCache: () => Promise<number>;
 }
 
@@ -92,6 +94,9 @@ function persistSnapshot(state: XpiderState): void {
 }
 
 let isHydratingCovers = false;
+let isRecoveringCovers = false;
+const retriedCoverIds = new Set<string>();
+const pendingCoverRecoveryIds: string[] = [];
 
 export const useXpiderStore = create<XpiderState>((set, get) => ({
   isHydrated: false,
@@ -488,6 +493,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       }
 
       const merged = mergeScannedEntries(collected, existingItems, true);
+      retriedCoverIds.clear();
       const summary: ScanSummary = {
         scannedAt: Date.now(),
         totalFilesFound: merged.totalFound,
@@ -572,6 +578,53 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       persistSnapshot({ ...state, items, readingStates });
       return { items, readingStates };
     }),
+
+  recoverMissingCover: itemId => {
+    if (!ArchiveEngine.isNativeAvailable || retriedCoverIds.has(itemId)) {
+      return;
+    }
+    const target = get().items.find(i => i.id === itemId);
+    if (!target || !target.coverCachePath) {
+      return;
+    }
+    retriedCoverIds.add(itemId);
+    // Clear stale cache path so BookCoverArt resets its failed state and retries once re-extracted.
+    set(state => {
+      const items = state.items.map(item =>
+        item.id === itemId ? { ...item, coverCachePath: undefined } : item,
+      );
+      persistSnapshot({ ...state, items });
+      return { items };
+    });
+
+    if (!pendingCoverRecoveryIds.includes(itemId)) {
+      pendingCoverRecoveryIds.push(itemId);
+    }
+    if (isRecoveringCovers) {
+      return;
+    }
+    isRecoveringCovers = true;
+    (async () => {
+      try {
+        while (pendingCoverRecoveryIds.length > 0) {
+          const nextId = pendingCoverRecoveryIds.shift();
+          if (!nextId) {
+            continue;
+          }
+          const currentItem = get().items.find(i => i.id === nextId);
+          if (!currentItem || currentItem.coverCachePath) {
+            continue;
+          }
+          const metadata = await fetchComicMetadata(currentItem);
+          if (metadata) {
+            get().updateItemMetadata(nextId, metadata);
+          }
+        }
+      } finally {
+        isRecoveringCovers = false;
+      }
+    })().catch(() => {});
+  },
 
   clearCache: async () => {
     const freed = ArchiveEngine.isNativeAvailable
