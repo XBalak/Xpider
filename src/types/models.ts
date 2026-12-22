@@ -12,7 +12,30 @@ export type ReadingDirection = 'LTR' | 'RTL';
 
 export type AppTab = 'LIBRARY' | 'SETTINGS';
 
-export type StorageMode = 'LEGACY_PERMISSION' | 'SCOPED_PICKER';
+export type StorageMode =
+  | 'LEGACY_PERMISSION'
+  | 'ALL_FILES_ACCESS'
+  | 'SCOPED_PICKER';
+
+export type ComicSourceType =
+  | 'MANAGED_LOCAL'
+  | 'SAF_PERSISTABLE'
+  | 'LEGACY_FILE'
+  | 'TEMP_SESSION';
+
+export type ArchiveContainerType = 'RAR' | 'ZIP';
+
+export type ArchiveErrorCode =
+  | 'SOURCE_EXPIRED'
+  | 'SOURCE_MISSING'
+  | 'INSUFFICIENT_STORAGE'
+  | 'UNSUPPORTED_FORMAT'
+  | 'CORRUPT_ARCHIVE'
+  | 'EMPTY_ARCHIVE'
+  | 'PAGE_OUT_OF_RANGE'
+  | 'OUT_OF_MEMORY'
+  | 'UNAVAILABLE'
+  | 'UNKNOWN';
 
 export interface WatchedFolder {
   id: string;
@@ -36,6 +59,9 @@ export interface ComicItem {
   coverCachePath?: string;
   coverPalette: [string, string, string];
   isSingleFile?: boolean;
+  sourceType?: ComicSourceType;
+  contentHash?: string;
+  containerType?: ArchiveContainerType;
 }
 
 export interface ReadingState {
@@ -54,6 +80,7 @@ export interface ReaderPreferences {
   dimnessLevel: number; // 0.0 - 0.65 sub-minimum bedtime dimness
   readingDirection: ReadingDirection;
   viewMode: ViewMode;
+  hasSeenStoragePrompt?: boolean;
 }
 
 export interface FileEntryDescriptor {
@@ -62,6 +89,8 @@ export interface FileEntryDescriptor {
   sizeBytes: number;
   lastModified: number;
   folderName: string;
+  sourceType?: ComicSourceType;
+  contentHash?: string;
 }
 
 export interface PersistedAppState {

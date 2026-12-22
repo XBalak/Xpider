@@ -1,13 +1,19 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Zero INTERNET permission in release builds: Xpider is 100% offline & ad-free.
          Debug builds declare INTERNET in src/debug/AndroidManifest.xml for Metro only. -->
 
-    <!-- Traditional runtime permission popup on Android 10 and below (API 24-29).
-         Android 11+ uses the simple built-in folder/file picker with no Settings redirect. -->
+    <!-- Traditional runtime permission popup on Android 10 and below (API 24-29). -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
+
+    <!-- Android 11+ (API 30+): enables automatic phone-wide .cbr discovery across Downloads,
+         Telegram, WhatsApp Documents, and SD cards. Manual SAF picker remains as backup. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <application
       android:name=".MainApplication"
@@ -31,7 +37,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
 
-        <!-- "Open With Xpider" strictly for .cbr comic files -->
+        <!-- "Open With Xpider" for explicit comicbook MIME types -->
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
@@ -40,17 +46,44 @@
             <data android:scheme="file" />
             <data android:mimeType="application/x-cbr" />
             <data android:mimeType="application/vnd.comicbook-rar" />
+            <data android:mimeType="application/x-comicbook-rar" />
+            <data android:mimeType="application/comicbook-rar" />
         </intent-filter>
 
-        <!-- Fallback for file managers/WhatsApp/Telegram labeling .cbr as rar or octet-stream -->
+        <!-- "Open With Xpider" for RAR MIME types without path restriction so opaque URIs
+             from WhatsApp, Gmail, and Telegram always offer Xpider. Non-.cbr files show a
+             clear unsupported-format error message. -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            <data android:mimeType="application/x-rar-compressed" />
+            <data android:mimeType="application/vnd.rar" />
+            <data android:mimeType="application/x-rar" />
+        </intent-filter>
+
+        <!-- "Share to Xpider" for comicbook and RAR MIME types -->
+        <intent-filter>
+            <action android:name="android.intent.action.SEND" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="application/x-cbr" />
+            <data android:mimeType="application/vnd.comicbook-rar" />
+            <data android:mimeType="application/x-comicbook-rar" />
+            <data android:mimeType="application/comicbook-rar" />
+            <data android:mimeType="application/x-rar-compressed" />
+            <data android:mimeType="application/vnd.rar" />
+            <data android:mimeType="application/x-rar" />
+        </intent-filter>
+
+        <!-- Fallback for file managers labeling .cbr as application/octet-stream -->
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
             <data android:scheme="content" />
             <data android:scheme="file" />
             <data android:host="*" />
-            <data android:mimeType="application/x-rar-compressed" />
-            <data android:mimeType="application/vnd.rar" />
             <data android:mimeType="application/octet-stream" />
             <data android:pathPattern=".*\\.cbr" />
             <data android:pathPattern=".*\\.CBR" />
@@ -58,6 +91,12 @@
             <data android:pathPattern=".*\\..*\\.CBR" />
             <data android:pathPattern=".*\\..*\\..*\\.cbr" />
             <data android:pathPattern=".*\\..*\\..*\\.CBR" />
+            <data android:pathPattern=".*\\..*\\..*\\..*\\.cbr" />
+            <data android:pathPattern=".*\\..*\\..*\\..*\\.CBR" />
+            <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.cbr" />
+            <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\.CBR" />
+            <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.cbr" />
+            <data android:pathPattern=".*\\..*\\..*\\..*\\..*\\..*\\.CBR" />
         </intent-filter>
       </activity>
     </application>

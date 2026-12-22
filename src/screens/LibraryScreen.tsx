@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   BackHandler,
+  Modal,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -24,7 +26,6 @@ import {
 import { BookCoverArt } from '../components/BookCoverArt';
 import { ProgressRing } from '../components/ProgressRing';
 import { FloatingResumeBubble } from '../components/FloatingResumeBubble';
-import { LibraryShimmerSkeleton } from '../components/ShimmerSkeleton';
 import { StorageSource } from '../native';
 
 const SORT_LABELS: Record<SortOption, string> = {
@@ -51,14 +52,18 @@ export function LibraryScreen() {
   const [filterRowBottomY, setFilterRowBottomY] = useState(0);
   const filterAnim = useRef(new Animated.Value(0)).current;
 
+  const isHydrated = useXpiderStore(state => state.isHydrated);
   const items = useXpiderStore(state => state.items);
   const readingStates = useXpiderStore(state => state.readingStates);
   const watchedFolders = useXpiderStore(state => state.watchedFolders);
   const searchOpen = useXpiderStore(state => state.searchOpen);
   const searchQuery = useXpiderStore(state => state.searchQuery);
   const viewMode = useXpiderStore(state => state.preferences.viewMode);
+  const hasSeenStoragePrompt = useXpiderStore(
+    state => Boolean(state.preferences.hasSeenStoragePrompt),
+  );
   const sortOption = useXpiderStore(state => state.sortOption);
-  const hasActiveFilter = sortOption !== 'NAME_ASC';
+  const hasActiveFilter = sortOption !== null;
   const isScanning = useXpiderStore(state => state.isScanning);
   const storageMode = useXpiderStore(state => state.storageMode);
   const storagePermissionGranted = useXpiderStore(
@@ -74,8 +79,11 @@ export function LibraryScreen() {
   const openReader = useXpiderStore(state => state.openReader);
   const runScan = useXpiderStore(state => state.runScan);
   const clearNotice = useXpiderStore(state => state.clearNotice);
-  const requestLegacyPermissionAndScan = useXpiderStore(
-    state => state.requestLegacyPermissionAndScan,
+  const dismissStoragePrompt = useXpiderStore(
+    state => state.dismissStoragePrompt,
+  );
+  const requestStoragePermissionAndScan = useXpiderStore(
+    state => state.requestStoragePermissionAndScan,
   );
   const addWatchedFolder = useXpiderStore(state => state.addWatchedFolder);
   const pickAndOpenCbrFile = useXpiderStore(state => state.pickAndOpenCbrFile);
@@ -131,6 +139,27 @@ export function LibraryScreen() {
     return [...list].sort((a, b) => {
       const stateA = readingStates[a.id];
       const stateB = readingStates[b.id];
+      if (sortOption === null) {
+        // Default All Comics order: most recently opened first, then remaining comics below.
+        const lastA = stateA?.lastReadAt ?? 0;
+        const lastB = stateB?.lastReadAt ?? 0;
+        if (lastA > 0 && lastB > 0 && lastA !== lastB) {
+          return lastB - lastA;
+        }
+        if (lastA > 0 && lastB <= 0) {
+          return -1;
+        }
+        if (lastB > 0 && lastA <= 0) {
+          return 1;
+        }
+        const modDiff =
+          (b.lastModified || b.dateAdded) - (a.lastModified || a.dateAdded);
+        if (modDiff !== 0) {
+          return modDiff;
+        }
+        return compareNaturalTitles(a.title, b.title);
+      }
+
       switch (sortOption) {
         case 'DATE_ADDED':
           return b.dateAdded - a.dateAdded;
@@ -167,10 +196,17 @@ export function LibraryScreen() {
   };
 
   const isLegacyMode = storageMode === 'LEGACY_PERMISSION';
+  const supportsAutoScan =
+    storageMode === 'LEGACY_PERMISSION' || storageMode === 'ALL_FILES_ACCESS';
   const needsSourceSetup =
     StorageSource.isNativeAvailable &&
     !storagePermissionGranted &&
     watchedFolders.length === 0;
+  const showFirstLaunchPrompt =
+    isHydrated &&
+    supportsAutoScan &&
+    needsSourceSetup &&
+    !hasSeenStoragePrompt;
   const filterIconColor = filterRowOpen ? theme.accent : theme.textPrimary;
   const effectiveFilterBottomY = Math.max(
     filterRowBottomY,
@@ -328,7 +364,7 @@ export function LibraryScreen() {
             }}
             accessibilityRole="button"
             accessibilityLabel={
-              hasActiveFilter
+              sortOption !== null
                 ? `Filter comics, active: ${SORT_LABELS[sortOption]}`
                 : 'Filter comics'
             }
@@ -464,13 +500,13 @@ export function LibraryScreen() {
 
             <Pressable
               onPress={() => {
-                setSortOption('NAME_ASC');
+                setSortOption(null);
                 setFilterRowOpen(false);
               }}
               accessibilityRole="button"
               accessibilityLabel={
                 hasActiveFilter
-                  ? 'Clear filter and reset to Name'
+                  ? 'Clear filter and restore recent order'
                   : 'Close filter options'
               }
               style={({ pressed }) => [
@@ -532,15 +568,17 @@ export function LibraryScreen() {
           </Pressable>
         ) : null}
 
-        {isScanning ? (
+        {isScanning && items.length > 0 ? (
           <View
             style={[
               styles.scanBanner,
+              styles.scanBannerRow,
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
+            <ActivityIndicator size="small" color={theme.accent} />
             <Text style={[styles.scanBannerText, { color: theme.textSecondary }]}>
-              Looking for .cbr comics…
+              Scanning device for .cbr comics…
             </Text>
           </View>
         ) : lastScanSummary && lastScanSummary.totalFilesFound > 0 ? (
@@ -559,12 +597,20 @@ export function LibraryScreen() {
         ) : null}
 
         {isScanning && items.length === 0 ? (
-          <LibraryShimmerSkeleton
-            viewMode={viewMode}
-            numColumns={numColumns}
-            cardWidth={cardWidth}
-            gridGap={gridGap}
-          />
+          <View
+            style={[
+              styles.scanningCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <ActivityIndicator size="large" color={theme.accent} />
+            <Text style={[styles.scanningTitle, { color: theme.textPrimary }]}>
+              Scanning Your Device…
+            </Text>
+            <Text style={[styles.emptyCopy, { color: theme.textSecondary }]}>
+              Automatically searching storage for all .cbr comic files.
+            </Text>
+          </View>
         ) : filteredItems.length === 0 ? (
           <View
             style={[
@@ -577,15 +623,17 @@ export function LibraryScreen() {
               {items.length > 0
                 ? 'No Matching Comics'
                 : needsSourceSetup
-                  ? 'Open Your .cbr Comics'
+                  ? 'Find Your .cbr Comics'
                   : 'No .cbr Files Found'}
             </Text>
             <Text style={[styles.emptyCopy, { color: theme.textSecondary }]}>
               {items.length > 0
                 ? 'Try clearing your search.'
-                : isLegacyMode && !storagePermissionGranted
-                  ? 'Allow storage permission to automatically find all .cbr comic files on your phone.'
-                  : 'Choose your Comics or Downloads folder once so Xpider finds all your .cbr files automatically — or open a single .cbr file right away. No Settings screen needed.'}
+                : supportsAutoScan && !storagePermissionGranted
+                  ? isLegacyMode
+                    ? 'Allow storage permission to automatically find all .cbr comic files on your phone.'
+                    : 'Allow All Files Access so Xpider can automatically detect all .cbr comics across Downloads, WhatsApp, Telegram, and SD card.'
+                  : 'No .cbr comic files were found on your device. You can tap Scan to check again, or pick a folder manually.'}
             </Text>
 
             {items.length > 0 ? (
@@ -597,28 +645,26 @@ export function LibraryScreen() {
               </Pressable>
             ) : (
               <View style={styles.emptyBtnStack}>
-                {isLegacyMode && !storagePermissionGranted ? (
+                {supportsAutoScan && !storagePermissionGranted ? (
                   <Pressable
-                    onPress={() => requestLegacyPermissionAndScan()}
+                    onPress={() => requestStoragePermissionAndScan()}
                     style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                   >
                     <Text style={styles.primaryBtnText}>
-                      Allow Storage Permission
+                      Allow Storage Access
                     </Text>
                   </Pressable>
                 ) : (
                   <Pressable
-                    onPress={() => addWatchedFolder()}
+                    onPress={() => runScan()}
                     style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                   >
-                    <Text style={styles.primaryBtnText}>
-                      Choose Comics Folder
-                    </Text>
+                    <Text style={styles.primaryBtnText}>Scan Device Again</Text>
                   </Pressable>
                 )}
 
                 <Pressable
-                  onPress={() => pickAndOpenCbrFile()}
+                  onPress={() => addWatchedFolder()}
                   style={[
                     styles.secondaryBtn,
                     { borderColor: theme.border, backgroundColor: theme.background },
@@ -626,6 +672,20 @@ export function LibraryScreen() {
                 >
                   <Text
                     style={[styles.secondaryBtnText, { color: theme.textPrimary }]}
+                  >
+                    Choose Folder Manually
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => pickAndOpenCbrFile()}
+                  style={styles.textFallbackBtn}
+                >
+                  <Text
+                    style={[
+                      styles.textFallbackLabel,
+                      { color: theme.textSecondary },
+                    ]}
                   >
                     Open Single .cbr File
                   </Text>
@@ -863,8 +923,8 @@ export function LibraryScreen() {
             <Pressable
               onPress={() => {
                 setAddMenuOpen(false);
-                if (isLegacyMode && !storagePermissionGranted) {
-                  requestLegacyPermissionAndScan();
+                if (supportsAutoScan && !storagePermissionGranted) {
+                  requestStoragePermissionAndScan();
                 } else {
                   addWatchedFolder();
                 }
@@ -882,14 +942,65 @@ export function LibraryScreen() {
                 numberOfLines={1}
                 style={[styles.dropdownLabel, { color: theme.textPrimary }]}
               >
-                {isLegacyMode && !storagePermissionGranted
+                {supportsAutoScan && !storagePermissionGranted
                   ? 'Allow Storage Access'
-                  : 'Add New Comic Folder'}
+                  : 'Add Folder Manually'}
               </Text>
             </Pressable>
           </View>
         </>
       ) : null}
+
+      {/* First-launch storage access pop-up */}
+      <Modal
+        visible={showFirstLaunchPrompt}
+        transparent
+        animationType="fade"
+        onRequestClose={() => dismissStoragePrompt()}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}>
+          <View
+            style={[
+              styles.permissionModalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.emptyGlyph, { color: theme.accent }]}>◫</Text>
+            <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
+              Allow Storage Access
+            </Text>
+            <Text style={[styles.emptyCopy, { color: theme.textSecondary }]}>
+              {isLegacyMode
+                ? 'Grant storage permission so Xpider can automatically find all .cbr comic files on your device.'
+                : 'Enable All Files Access in Settings so Xpider can automatically scan your phone for all .cbr comics. You can also choose a folder manually later.'}
+            </Text>
+            <View style={styles.emptyBtnStack}>
+              <Pressable
+                onPress={() => requestStoragePermissionAndScan()}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>Allow Access</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => dismissStoragePrompt()}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.secondaryBtnText, { color: theme.textPrimary }]}
+                >
+                  Not Now
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1190,9 +1301,50 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     marginBottom: SPACING.md,
   },
+  scanBannerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
   scanBannerText: {
     fontSize: 12,
     lineHeight: 16,
+  },
+  scanningCard: {
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.xxl,
+    paddingVertical: 48,
+    alignItems: 'center',
+    gap: SPACING.md,
+    marginTop: SPACING.md,
+  },
+  scanningTitle: {
+    fontFamily: TYPOGRAPHY.serifFamily,
+    fontSize: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  textFallbackBtn: {
+    paddingVertical: 8,
+    alignItems: 'center',
+  },
+  textFallbackLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: SPACING.xl,
+  },
+  permissionModalCard: {
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    paddingHorizontal: SPACING.xxl,
+    paddingVertical: 28,
+    alignItems: 'center',
+    gap: SPACING.sm,
   },
   emptyState: {
     borderRadius: RADII.xl,

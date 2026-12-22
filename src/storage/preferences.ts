@@ -10,6 +10,7 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
   dimnessLevel: 0,
   readingDirection: 'LTR',
   viewMode: 'GRID',
+  hasSeenStoragePrompt: false,
 };
 
 export const DEFAULT_PERSISTED_STATE: PersistedAppState = {
@@ -55,7 +56,8 @@ export async function loadPersistedState(): Promise<PersistedAppState> {
         : [],
       items: Array.isArray(parsed.items)
         ? parsed.items.filter(item =>
-            typeof item?.fileName === 'string'
+            typeof item?.fileName === 'string' &&
+            item.sourceType !== 'TEMP_SESSION'
               ? item.fileName.toLowerCase().endsWith('.cbr')
               : false,
           )
@@ -80,7 +82,28 @@ export function savePersistedState(state: PersistedAppState): void {
     return;
   }
   try {
-    NativePrefs.setString(STATE_KEY, JSON.stringify(state)).catch(() => {});
+    // Never persist ephemeral third-party session URIs into the saved library.
+    const tempIds = new Set<string>();
+    const items = state.items.filter(item => {
+      if (item.sourceType === 'TEMP_SESSION') {
+        tempIds.add(item.id);
+        return false;
+      }
+      return true;
+    });
+    let readingStates = state.readingStates;
+    if (tempIds.size > 0) {
+      readingStates = { ...state.readingStates };
+      for (const id of tempIds) {
+        delete readingStates[id];
+      }
+    }
+    const payload: PersistedAppState = {
+      ...state,
+      items,
+      readingStates,
+    };
+    NativePrefs.setString(STATE_KEY, JSON.stringify(payload)).catch(() => {});
   } catch {
     // Never crash UI on persistence errors
   }

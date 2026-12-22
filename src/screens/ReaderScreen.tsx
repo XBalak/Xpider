@@ -57,12 +57,15 @@ export function ReaderScreen() {
   const setTheme = useXpiderStore(state => state.setTheme);
   const setReadingDirection = useXpiderStore(state => state.setReadingDirection);
   const updateItemMetadata = useXpiderStore(state => state.updateItemMetadata);
+  const relinkComicFile = useXpiderStore(state => state.relinkComicFile);
+  const removeComicItem = useXpiderStore(state => state.removeComicItem);
 
   const [chromeVisible, setChromeVisible] = useState(true);
   const [themeSheetOpen, setThemeSheetOpen] = useState(false);
   const [jumpModalOpen, setJumpModalOpen] = useState(false);
   const [jumpText, setJumpText] = useState('');
   const [retryToken, setRetryToken] = useState(0);
+  const [relinkNotice, setRelinkNotice] = useState<string | null>(null);
   const [gestureHud, setGestureHud] = useState<{
     side: 'LEFT' | 'RIGHT';
     label: string;
@@ -88,7 +91,7 @@ export function ReaderScreen() {
   const currentPage = readingState?.currentPage ?? 1;
   const totalPages = Math.max(1, item?.pageCount ?? 1);
   const requestKey = item
-    ? `${item.id}:${item.fileSizeBytes}:${item.lastModified}:${currentPage}:${retryToken}`
+    ? `${item.id}:${item.uri}:${item.fileSizeBytes}:${item.lastModified}:${currentPage}:${retryToken}`
     : '';
 
   swipeLockRef.current = {
@@ -124,6 +127,7 @@ export function ReaderScreen() {
     }
     let cancelled = false;
     setImageError(false);
+    setRelinkNotice(null);
     setPageState({ requestKey, loading: true, result: null });
 
     resolveComicPage(item, currentPage)
@@ -234,10 +238,25 @@ export function ReaderScreen() {
   const isLoading = pageState.requestKey !== requestKey || pageState.loading;
   const pageUri =
     !imageError && currentResult?.status === 'READY' ? currentResult.uri : null;
+  const errorCode = currentResult?.errorCode;
+  const isSourceUnavailable =
+    !imageError &&
+    (errorCode === 'SOURCE_EXPIRED' || errorCode === 'SOURCE_MISSING');
+  const isUnsupportedFormat = !imageError && errorCode === 'UNSUPPORTED_FORMAT';
   const hasStopperHere = readingState.stopperPage === currentPage;
   const showStopperJump =
     readingState.stopperPage !== null &&
     readingState.stopperPage !== currentPage;
+
+  const handleRelink = async () => {
+    setRelinkNotice(null);
+    const outcome = await relinkComicFile(item.id);
+    if (outcome.ok) {
+      setRetryToken(prev => prev + 1);
+    } else if (outcome.error) {
+      setRelinkNotice(outcome.error);
+    }
+  };
 
   const stepPage = (delta: number) => {
     const directionalDelta = readingDirection === 'RTL' ? -delta : delta;
@@ -309,7 +328,11 @@ export function ReaderScreen() {
               ) : (
                 <>
                   <Text style={styles.statusTitle}>
-                    {item.title} — Page {currentPage}
+                    {isSourceUnavailable
+                      ? errorCode === 'SOURCE_EXPIRED'
+                        ? 'File Access Expired'
+                        : 'File Moved or Deleted'
+                      : `${item.title} — Page ${currentPage}`}
                   </Text>
                   <Text style={styles.statusCopy}>
                     {imageError
@@ -317,15 +340,85 @@ export function ReaderScreen() {
                       : currentResult?.errorMessage ??
                         'Unable to extract this comic page.'}
                   </Text>
-                  <Pressable
-                    onPress={() => setRetryToken(prev => prev + 1)}
-                    style={[
-                      styles.retryBtn,
-                      { backgroundColor: theme.accent },
-                    ]}
-                  >
-                    <Text style={styles.retryBtnText}>Retry</Text>
-                  </Pressable>
+                  {relinkNotice ? (
+                    <Text style={styles.statusNotice}>{relinkNotice}</Text>
+                  ) : null}
+                  {isSourceUnavailable ? (
+                    <View style={styles.recoveryActions}>
+                      {item.sourceType === 'TEMP_SESSION' ? (
+                        <Pressable
+                          onPress={closeReader}
+                          style={[
+                            styles.retryBtn,
+                            { backgroundColor: theme.accent },
+                          ]}
+                        >
+                          <Text style={styles.retryBtnText}>
+                            Back to Library
+                          </Text>
+                        </Pressable>
+                      ) : (
+                        <>
+                          <Pressable
+                            onPress={handleRelink}
+                            style={[
+                              styles.retryBtn,
+                              { backgroundColor: theme.accent },
+                            ]}
+                          >
+                            <Text style={styles.retryBtnText}>
+                              Re-locate File
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            onPress={() => {
+                              removeComicItem(item.id).catch(() => {});
+                            }}
+                            style={styles.secondaryActionBtn}
+                          >
+                            <Text style={styles.secondaryActionText}>
+                              Remove from Library
+                            </Text>
+                          </Pressable>
+                        </>
+                      )}
+                      {errorCode === 'SOURCE_MISSING' ? (
+                        <Pressable
+                          onPress={() => setRetryToken(prev => prev + 1)}
+                          style={styles.textActionBtn}
+                        >
+                          <Text style={styles.textActionLabel}>Try Again</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : isUnsupportedFormat ? (
+                    <Pressable
+                      onPress={() => {
+                        if (item.sourceType === 'TEMP_SESSION') {
+                          closeReader();
+                        } else {
+                          removeComicItem(item.id).catch(() => {});
+                        }
+                      }}
+                      style={styles.secondaryActionBtn}
+                    >
+                      <Text style={styles.secondaryActionText}>
+                        {item.sourceType === 'TEMP_SESSION'
+                          ? 'Close'
+                          : 'Remove from Library'}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => setRetryToken(prev => prev + 1)}
+                      style={[
+                        styles.retryBtn,
+                        { backgroundColor: theme.accent },
+                      ]}
+                    >
+                      <Text style={styles.retryBtnText}>Retry</Text>
+                    </Pressable>
+                  )}
                 </>
               )}
             </View>
@@ -718,15 +811,47 @@ const styles = StyleSheet.create({
     lineHeight: 19,
     textAlign: 'center',
   },
+  statusNotice: {
+    color: '#E5A952',
+    fontSize: 12,
+    lineHeight: 17,
+    textAlign: 'center',
+  },
+  recoveryActions: {
+    alignItems: 'center',
+    gap: SPACING.sm,
+    marginTop: 4,
+  },
   retryBtn: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
+    paddingHorizontal: 22,
+    paddingVertical: 11,
     borderRadius: RADII.pill,
   },
   retryBtnText: {
     color: '#FBF8F1',
     fontSize: 13,
     fontWeight: '700',
+  },
+  secondaryActionBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: 'rgba(244,239,228,0.22)',
+  },
+  secondaryActionText: {
+    color: '#F4EFE4',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  textActionBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  textActionLabel: {
+    color: '#B8BFC9',
+    fontSize: 12,
+    fontWeight: '600',
   },
   stopperRibbon: {
     position: 'absolute',

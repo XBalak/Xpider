@@ -1,3 +1,4 @@
+import { Alert } from 'react-native';
 import { create } from 'zustand';
 import {
   AppTab,
@@ -44,7 +45,8 @@ interface XpiderState {
   activeReaderItemId: string | null;
   searchOpen: boolean;
   searchQuery: string;
-  sortOption: SortOption;
+  sortOption: SortOption | null;
+  cacheUsageBytes: number;
   watchedFolders: WatchedFolder[];
   items: ComicItem[];
   readingStates: Record<string, ReadingState>;
@@ -52,7 +54,9 @@ interface XpiderState {
   hydrate: () => Promise<void>;
   checkPendingExternalFile: () => Promise<void>;
   handleExternalFile: (entry: FileEntryDescriptor) => void;
+  setNoticeMessage: (message: string | null) => void;
   clearNotice: () => void;
+  dismissStoragePrompt: () => void;
 
   setTheme: (themeId: ThemeId) => void;
   setFollowSystemDark: (enabled: boolean) => void;
@@ -60,7 +64,7 @@ interface XpiderState {
   setDimnessLevel: (level: number) => void;
   setReadingDirection: (dir: ReadingDirection) => void;
   setViewMode: (mode: ViewMode) => void;
-  setSortOption: (option: SortOption) => void;
+  setSortOption: (option: SortOption | null) => void;
   setActiveTab: (tab: AppTab) => void;
   setSearchOpen: (open: boolean) => void;
   setSearchQuery: (query: string) => void;
@@ -70,13 +74,17 @@ interface XpiderState {
   updateProgress: (itemId: string, page: number) => void;
   toggleStopper: (itemId: string, page: number) => void;
 
-  requestLegacyPermissionAndScan: () => Promise<void>;
+  requestStoragePermissionAndScan: () => Promise<void>;
+  recheckStoragePermissionAndScan: () => Promise<void>;
   addWatchedFolder: () => Promise<void>;
   removeWatchedFolder: (folderId: string) => Promise<void>;
   pickAndOpenCbrFile: () => Promise<void>;
+  relinkComicFile: (itemId: string) => Promise<{ ok: boolean; error?: string }>;
+  removeComicItem: (itemId: string) => Promise<void>;
   runScan: () => Promise<void>;
   updateItemMetadata: (itemId: string, metadata: ComicMetadataResult) => void;
   recoverMissingCover: (itemId: string) => void;
+  refreshCacheUsage: () => Promise<void>;
   clearCache: () => Promise<number>;
 }
 
@@ -110,7 +118,8 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
   activeReaderItemId: null,
   searchOpen: false,
   searchQuery: '',
-  sortOption: 'NAME_ASC',
+  sortOption: null,
+  cacheUsageBytes: 0,
   watchedFolders: [],
   items: [],
   readingStates: {},
@@ -124,7 +133,10 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       storageMode = await StorageSource.getStorageMode().catch(
         () => 'SCOPED_PICKER' as StorageMode,
       );
-      if (storageMode === 'LEGACY_PERMISSION') {
+      if (
+        storageMode === 'LEGACY_PERMISSION' ||
+        storageMode === 'ALL_FILES_ACCESS'
+      ) {
         hasPermission = await StorageSource.hasStoragePermission().catch(
           () => false,
         );
@@ -141,6 +153,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       readingStates: persisted.readingStates,
     });
 
+    get().refreshCacheUsage().catch(() => {});
     await get().checkPendingExternalFile();
 
     // Auto-scan quietly on launch if already granted or folders are saved
@@ -148,8 +161,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
     if (
       StorageSource.isNativeAvailable &&
       !state.activeReaderItemId &&
-      ((storageMode === 'LEGACY_PERMISSION' && hasPermission) ||
-        state.watchedFolders.length > 0)
+      (hasPermission || state.watchedFolders.length > 0)
     ) {
       state.runScan().catch(() => {});
     } else if (state.items.length > 0 && !isHydratingCovers) {
@@ -173,14 +185,46 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       if (pending) {
         get().handleExternalFile(pending);
       }
-    } catch {
-      // Ignore malformed external intents safely
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unsupported file format. Xpider only supports .cbr comic files.';
+      set({ noticeMessage: msg });
+      Alert.alert('Unsupported File', msg);
     }
   },
 
   handleExternalFile: entry => {
     const currentItems = get().items;
-    const existing = currentItems.find(i => i.uri === entry.uri);
+    const currentReadingStates = get().readingStates;
+
+    // For temporary third-party URIs (e.g. WhatsApp/Telegram), prefer opening the matching
+    // real device file if auto-scan already found it — avoids temporary URIs and duplicates.
+    let existing: ComicItem | undefined;
+    if (entry.sourceType === 'TEMP_SESSION') {
+      const targetName = entry.name.trim().toLowerCase();
+      const candidates = currentItems.filter(
+        i =>
+          i.sourceType !== 'TEMP_SESSION' &&
+          i.fileName.trim().toLowerCase() === targetName &&
+          entry.sizeBytes > 0 &&
+          i.fileSizeBytes === entry.sizeBytes,
+      );
+      if (candidates.length > 0) {
+        candidates.sort(
+          (a, b) =>
+            (currentReadingStates[b.id]?.lastReadAt ?? 0) -
+            (currentReadingStates[a.id]?.lastReadAt ?? 0),
+        );
+        get().openReader(candidates[0].id);
+        return;
+      }
+      existing = currentItems.find(i => i.uri === entry.uri);
+    } else {
+      existing = currentItems.find(i => i.uri === entry.uri);
+    }
+
     const built = buildComicItem(
       entry,
       existing?.folderId ?? SINGLE_FILE_FOLDER_ID,
@@ -188,13 +232,17 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       existing ? Boolean(existing.isSingleFile) : true,
     );
     if (!built) {
-      set({ noticeMessage: 'Only .cbr comic files are supported.' });
+      const msg =
+        'Unsupported file format. Xpider only supports .cbr comic files.';
+      set({ noticeMessage: msg });
+      Alert.alert('Unsupported File', msg);
       return;
     }
+
     const now = Date.now();
     set(state => {
       const nextItems = existing
-        ? state.items.map(i => (i.id === built.id ? built : i))
+        ? state.items.map(i => (i.id === existing.id ? built : i))
         : [built, ...state.items];
       const existingReading = state.readingStates[built.id];
       const nextReadingStates: Record<string, ReadingState> = {
@@ -210,14 +258,11 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
               isCompleted: false,
             },
       };
-      const next: XpiderState = {
+      persistSnapshot({
         ...state,
-        noticeMessage: null,
         items: nextItems,
         readingStates: nextReadingStates,
-        activeReaderItemId: built.id,
-      };
-      persistSnapshot(next);
+      });
       return {
         noticeMessage: null,
         items: nextItems,
@@ -227,7 +272,16 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
     });
   },
 
+  setNoticeMessage: message => set({ noticeMessage: message }),
+
   clearNotice: () => set({ noticeMessage: null }),
+
+  dismissStoragePrompt: () =>
+    set(state => {
+      const preferences = { ...state.preferences, hasSeenStoragePrompt: true };
+      persistSnapshot({ ...state, preferences });
+      return { preferences };
+    }),
 
   setTheme: themeId =>
     set(state => {
@@ -315,7 +369,25 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       };
     }),
 
-  closeReader: () => set({ activeReaderItemId: null }),
+  closeReader: () => {
+    set(state => {
+      const activeItem = state.activeReaderItemId
+        ? state.items.find(i => i.id === state.activeReaderItemId)
+        : null;
+      if (activeItem?.sourceType === 'TEMP_SESSION') {
+        const nextItems = state.items.filter(i => i.id !== activeItem.id);
+        const nextReadingStates = { ...state.readingStates };
+        delete nextReadingStates[activeItem.id];
+        return {
+          activeReaderItemId: null,
+          items: nextItems,
+          readingStates: nextReadingStates,
+        };
+      }
+      return { activeReaderItemId: null };
+    });
+    get().refreshCacheUsage().catch(() => {});
+  },
 
   updateProgress: (itemId, page) =>
     set(state => {
@@ -360,18 +432,27 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       return { readingStates };
     }),
 
-  requestLegacyPermissionAndScan: async () => {
+  requestStoragePermissionAndScan: async () => {
     if (!StorageSource.isNativeAvailable) {
       return;
     }
-    set({ noticeMessage: null });
+    set(state => {
+      const preferences = { ...state.preferences, hasSeenStoragePrompt: true };
+      persistSnapshot({ ...state, preferences });
+      return { noticeMessage: null, preferences };
+    });
     try {
       const granted = await StorageSource.requestStoragePermission();
+      if (get().storageMode === 'ALL_FILES_ACCESS' && !granted) {
+        // Android 11+ opens the System Settings toggle; recheckStoragePermissionAndScan
+        // triggers automatically when the user returns to Xpider.
+        return;
+      }
       if (!granted) {
         set({
           storagePermissionGranted: false,
           noticeMessage:
-            'Storage permission was denied. You can also tap "Open .cbr File" or "Choose Comics Folder".',
+            'Storage permission was denied. You can also choose a folder or open a .cbr file manually.',
         });
         return;
       }
@@ -384,6 +465,32 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
             ? err.message
             : 'Unable to request storage permission.',
       });
+    }
+  },
+
+  recheckStoragePermissionAndScan: async () => {
+    if (!StorageSource.isNativeAvailable) {
+      return;
+    }
+    const { storageMode, storagePermissionGranted } = get();
+    if (
+      storageMode !== 'LEGACY_PERMISSION' &&
+      storageMode !== 'ALL_FILES_ACCESS'
+    ) {
+      return;
+    }
+    const nowGranted = await StorageSource.hasStoragePermission().catch(
+      () => false,
+    );
+    if (nowGranted && !storagePermissionGranted) {
+      set(state => {
+        const preferences = { ...state.preferences, hasSeenStoragePrompt: true };
+        persistSnapshot({ ...state, preferences });
+        return { storagePermissionGranted: true, preferences };
+      });
+      await get().runScan();
+    } else if (!nowGranted && storagePermissionGranted) {
+      set({ storagePermissionGranted: false });
     }
   },
 
@@ -445,31 +552,208 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
     }
   },
 
+  relinkComicFile: async itemId => {
+    if (!StorageSource.isNativeAvailable) {
+      return { ok: false, error: 'File picker is not available in this build.' };
+    }
+    const current = get().items.find(i => i.id === itemId);
+    if (!current) {
+      return { ok: false };
+    }
+    try {
+      const picked = await StorageSource.pickCbrFile();
+      if (!picked) {
+        return { ok: false };
+      }
+      if (picked.sourceType === 'TEMP_SESSION') {
+        return {
+          ok: false,
+          error:
+            'This file provider only allows temporary access. Please select the .cbr file directly from phone storage (Downloads or Comics).',
+        };
+      }
+      const rebuilt = buildComicItem(
+        picked,
+        current.folderId,
+        current,
+        Boolean(current.isSingleFile),
+      );
+      if (!rebuilt) {
+        return { ok: false, error: 'Please select a .cbr comic file.' };
+      }
+
+      let staleManagedUriToDelete: string | null = null;
+      set(state => {
+        const duplicate = state.items.find(
+          i =>
+            i.id !== itemId &&
+            (i.uri === picked.uri ||
+              (Boolean(picked.contentHash) &&
+                i.contentHash === picked.contentHash)),
+        );
+        const currentReading = state.readingStates[itemId];
+
+        if (duplicate) {
+          const dupReading = state.readingStates[duplicate.id];
+          const now = Date.now();
+          const mergedPage = Math.max(
+            currentReading?.currentPage ?? 1,
+            dupReading?.currentPage ?? 1,
+          );
+          const mergedMaxPage = Math.max(
+            duplicate.pageCount || 0,
+            current.pageCount || 0,
+          );
+          const clampedPage =
+            mergedMaxPage > 0 ? clamp(mergedPage, 1, mergedMaxPage) : mergedPage;
+          const nextItems = state.items.filter(i => i.id !== itemId);
+          const nextReadingStates: Record<string, ReadingState> = {
+            ...state.readingStates,
+            [duplicate.id]: {
+              itemId: duplicate.id,
+              currentPage: clampedPage,
+              scrollProgress:
+                mergedMaxPage > 0 ? clamp(clampedPage / mergedMaxPage, 0, 1) : 0,
+              stopperPage:
+                currentReading?.stopperPage ?? dupReading?.stopperPage ?? null,
+              lastReadAt: now,
+              isCompleted: mergedMaxPage > 0 && clampedPage >= mergedMaxPage,
+            },
+          };
+          delete nextReadingStates[itemId];
+
+          if (
+            current.sourceType === 'MANAGED_LOCAL' &&
+            current.uri !== duplicate.uri &&
+            !nextItems.some(i => i.uri === current.uri)
+          ) {
+            staleManagedUriToDelete = current.uri;
+          }
+
+          persistSnapshot({
+            ...state,
+            items: nextItems,
+            readingStates: nextReadingStates,
+          });
+          return {
+            items: nextItems,
+            readingStates: nextReadingStates,
+            activeReaderItemId:
+              state.activeReaderItemId === itemId
+                ? duplicate.id
+                : state.activeReaderItemId,
+            noticeMessage: null,
+          };
+        }
+
+        const updatedItem: ComicItem = {
+          ...rebuilt,
+          id: itemId,
+          dateAdded: current.dateAdded,
+          coverPalette: current.coverPalette,
+          pageCount:
+            rebuilt.fileSizeBytes === current.fileSizeBytes
+              ? current.pageCount
+              : 0,
+          coverCachePath: undefined,
+          containerType: undefined,
+        };
+        const nextItems = state.items.map(i =>
+          i.id === itemId ? updatedItem : i,
+        );
+        if (
+          current.sourceType === 'MANAGED_LOCAL' &&
+          current.uri !== updatedItem.uri &&
+          !nextItems.some(i => i.uri === current.uri)
+        ) {
+          staleManagedUriToDelete = current.uri;
+        }
+        persistSnapshot({ ...state, items: nextItems });
+        return {
+          items: nextItems,
+          noticeMessage: null,
+        };
+      });
+
+      if (staleManagedUriToDelete) {
+        StorageSource.deleteManagedFile(staleManagedUriToDelete).catch(
+          () => {},
+        );
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to re-link this .cbr comic file.',
+      };
+    }
+  },
+
+  removeComicItem: async itemId => {
+    const target = get().items.find(i => i.id === itemId);
+    if (!target) {
+      return;
+    }
+    let managedUriToDelete: string | null = null;
+    set(state => {
+      const nextItems = state.items.filter(i => i.id !== itemId);
+      const nextReadingStates = { ...state.readingStates };
+      delete nextReadingStates[itemId];
+      if (
+        target.sourceType === 'MANAGED_LOCAL' &&
+        !nextItems.some(i => i.uri === target.uri)
+      ) {
+        managedUriToDelete = target.uri;
+      }
+      persistSnapshot({
+        ...state,
+        items: nextItems,
+        readingStates: nextReadingStates,
+      });
+      return {
+        items: nextItems,
+        readingStates: nextReadingStates,
+        activeReaderItemId:
+          state.activeReaderItemId === itemId ? null : state.activeReaderItemId,
+      };
+    });
+    if (managedUriToDelete && StorageSource.isNativeAvailable) {
+      await StorageSource.deleteManagedFile(managedUriToDelete).catch(() => {});
+    }
+  },
+
   runScan: async () => {
     if (!StorageSource.isNativeAvailable) {
       return;
     }
     const { storageMode, watchedFolders, items: existingItems } = get();
-    const hasLegacy =
-      storageMode === 'LEGACY_PERMISSION'
+    const canScanDevice =
+      storageMode === 'LEGACY_PERMISSION' || storageMode === 'ALL_FILES_ACCESS'
         ? await StorageSource.hasStoragePermission().catch(() => false)
         : false;
 
-    if (!hasLegacy && watchedFolders.length === 0) {
+    if (!canScanDevice && watchedFolders.length === 0) {
       set({
         isScanning: false,
-        storagePermissionGranted: hasLegacy,
+        storagePermissionGranted: canScanDevice,
       });
       return;
     }
 
-    set({ isScanning: true, storagePermissionGranted: hasLegacy, noticeMessage: null });
+    set({
+      isScanning: true,
+      storagePermissionGranted: canScanDevice,
+      noticeMessage: null,
+    });
 
     try {
       const collected: Array<{ entry: FileEntryDescriptor; folderId: string }> = [];
       const errors: string[] = [];
 
-      if (hasLegacy) {
+      if (canScanDevice) {
         try {
           const deviceFiles = await StorageSource.scanDeviceStorage();
           for (const entry of deviceFiles) {
@@ -542,9 +826,11 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       }
       const nextPageCount = metadata.pageCount > 0 ? metadata.pageCount : target.pageCount;
       const nextCoverPath = metadata.coverCachePath ?? target.coverCachePath;
+      const nextContainerType = metadata.containerType ?? target.containerType;
       if (
         nextPageCount === target.pageCount &&
-        nextCoverPath === target.coverCachePath
+        nextCoverPath === target.coverCachePath &&
+        nextContainerType === target.containerType
       ) {
         return state;
       }
@@ -555,6 +841,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
               ...item,
               pageCount: nextPageCount,
               coverCachePath: nextCoverPath,
+              containerType: nextContainerType,
             }
           : item,
       );
@@ -626,6 +913,14 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
     })().catch(() => {});
   },
 
+  refreshCacheUsage: async () => {
+    if (!ArchiveEngine.isNativeAvailable) {
+      return;
+    }
+    const bytes = await ArchiveEngine.getCacheUsageBytes().catch(() => 0);
+    set({ cacheUsageBytes: Math.max(0, bytes) });
+  },
+
   clearCache: async () => {
     const freed = ArchiveEngine.isNativeAvailable
       ? await ArchiveEngine.clearCache().catch(() => 0)
@@ -636,7 +931,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
         coverCachePath: undefined,
       }));
       persistSnapshot({ ...state, items });
-      return { items };
+      return { items, cacheUsageBytes: 0 };
     });
     return freed;
   },

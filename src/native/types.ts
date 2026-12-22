@@ -1,4 +1,5 @@
 import {
+  ArchiveContainerType,
   FileEntryDescriptor,
   StorageMode,
   WatchedFolder,
@@ -24,6 +25,7 @@ export interface StorageSourceModule {
     recursive: boolean,
   ): Promise<FileEntryDescriptor[]>;
   releaseFolderPermission(treeUri: string): Promise<void>;
+  deleteManagedFile(uri: string): Promise<boolean>;
   getInitialOpenedFile(): Promise<FileEntryDescriptor | null>;
 }
 
@@ -31,12 +33,13 @@ export interface ArchiveEngineModule {
   readonly isNativeAvailable: boolean;
   getArchiveInfo(
     uri: string,
-  ): Promise<{ pageCount: number; containerType: 'RAR' | 'ZIP' }>;
+  ): Promise<{ pageCount: number; containerType: ArchiveContainerType }>;
   extractCoverToCache(uri: string, cacheKey: string): Promise<string>;
   extractPageToCache(
     uri: string,
     pageIndex: number,
     cacheKey: string,
   ): Promise<string>;
+  getCacheUsageBytes(): Promise<number>;
   clearCache(): Promise<number>;
 }

@@ -1,6 +1,11 @@
 import { ArchiveEngine } from '../native';
 import { ArchiveEngineModule } from '../native/types';
-import { ComicItem, ReadingDirection } from '../types/models';
+import {
+  ArchiveContainerType,
+  ArchiveErrorCode,
+  ComicItem,
+  ReadingDirection,
+} from '../types/models';
 
 const inFlightPages = new Map<string, Promise<RenderedPageResult>>();
 const inFlightMetadata = new Map<string, Promise<ComicMetadataResult | null>>();
@@ -8,6 +13,7 @@ const inFlightMetadata = new Map<string, Promise<ComicMetadataResult | null>>();
 export interface ComicMetadataResult {
   pageCount: number;
   coverCachePath?: string;
+  containerType?: ArchiveContainerType;
 }
 
 export type PageRenderStatus = 'READY' | 'UNAVAILABLE' | 'ERROR';
@@ -15,7 +21,118 @@ export type PageRenderStatus = 'READY' | 'UNAVAILABLE' | 'ERROR';
 export interface RenderedPageResult {
   status: PageRenderStatus;
   uri?: string;
+  errorCode?: ArchiveErrorCode;
   errorMessage?: string;
+}
+
+const KNOWN_ERROR_CODES = new Set<ArchiveErrorCode>([
+  'SOURCE_EXPIRED',
+  'SOURCE_MISSING',
+  'INSUFFICIENT_STORAGE',
+  'UNSUPPORTED_FORMAT',
+  'CORRUPT_ARCHIVE',
+  'EMPTY_ARCHIVE',
+  'PAGE_OUT_OF_RANGE',
+  'OUT_OF_MEMORY',
+  'UNAVAILABLE',
+  'UNKNOWN',
+]);
+
+function mapNativeError(err: unknown): {
+  errorCode: ArchiveErrorCode;
+  errorMessage: string;
+} {
+  const rawCode =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const rawMessage = err instanceof Error ? err.message : '';
+  const lowerMsg = rawMessage.toLowerCase();
+
+  let errorCode: ArchiveErrorCode = 'UNKNOWN';
+  if (KNOWN_ERROR_CODES.has(rawCode as ArchiveErrorCode)) {
+    errorCode = rawCode as ArchiveErrorCode;
+  } else if (
+    lowerMsg.includes('no content provider') ||
+    lowerMsg.includes('permission') ||
+    lowerMsg.includes('expired')
+  ) {
+    errorCode = 'SOURCE_EXPIRED';
+  } else if (
+    lowerMsg.includes('not found') ||
+    lowerMsg.includes('enoent') ||
+    lowerMsg.includes('moved or deleted')
+  ) {
+    errorCode = 'SOURCE_MISSING';
+  } else if (
+    lowerMsg.includes('enospc') ||
+    lowerMsg.includes('no space') ||
+    lowerMsg.includes('storage space')
+  ) {
+    errorCode = 'INSUFFICIENT_STORAGE';
+  }
+
+  switch (errorCode) {
+    case 'SOURCE_EXPIRED':
+      return {
+        errorCode,
+        errorMessage:
+          'Access to this comic file has expired. Re-locate the file on your device to keep reading from this page.',
+      };
+    case 'SOURCE_MISSING':
+      return {
+        errorCode,
+        errorMessage:
+          'This comic file was moved or deleted. Re-locate it to continue reading from this page.',
+      };
+    case 'INSUFFICIENT_STORAGE':
+      return {
+        errorCode,
+        errorMessage:
+          'Not enough storage space to open this comic page. Free up some space and try again.',
+      };
+    case 'UNSUPPORTED_FORMAT':
+      return {
+        errorCode,
+        errorMessage:
+          rawMessage ||
+          'This .cbr file uses an unsupported compression format inside.',
+      };
+    case 'CORRUPT_ARCHIVE':
+      return {
+        errorCode,
+        errorMessage:
+          rawMessage || 'This comic archive appears damaged or unreadable.',
+      };
+    case 'EMPTY_ARCHIVE':
+      return {
+        errorCode,
+        errorMessage: 'No comic page images were found in this .cbr file.',
+      };
+    case 'PAGE_OUT_OF_RANGE':
+      return {
+        errorCode,
+        errorMessage: rawMessage || 'This page number is outside the comic.',
+      };
+    case 'OUT_OF_MEMORY':
+      return {
+        errorCode,
+        errorMessage:
+          rawMessage || 'Not enough memory to render this comic page.',
+      };
+    case 'UNAVAILABLE':
+      return {
+        errorCode,
+        errorMessage:
+          rawMessage || 'Native CBR decoder is not available in this build.',
+      };
+    case 'UNKNOWN':
+    default:
+      return {
+        errorCode: 'UNKNOWN',
+        errorMessage: rawMessage || 'Unable to open this .cbr comic page.',
+      };
+  }
 }
 
 export function normalizeFileUri(pathOrUri: string): string {
@@ -76,6 +193,7 @@ export async function fetchComicMetadata(
       return {
         pageCount: Math.max(0, info.pageCount),
         coverCachePath,
+        containerType: info.containerType,
       };
     } catch {
       return null;
@@ -100,6 +218,7 @@ export async function resolveComicPage(
   if (!engine.isNativeAvailable) {
     return {
       status: 'UNAVAILABLE',
+      errorCode: 'UNAVAILABLE',
       errorMessage: 'Native CBR decoder is not available in this build.',
     };
   }
@@ -123,12 +242,11 @@ export async function resolveComicPage(
         uri: normalizeFileUri(uri),
       };
     } catch (err) {
+      const mapped = mapNativeError(err);
       return {
         status: 'ERROR',
-        errorMessage:
-          err instanceof Error
-            ? err.message
-            : 'Unable to open this .cbr comic page.',
+        errorCode: mapped.errorCode,
+        errorMessage: mapped.errorMessage,
       };
     } finally {
       inFlightPages.delete(cacheKey);
