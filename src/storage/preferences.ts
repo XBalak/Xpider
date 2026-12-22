@@ -10,7 +10,6 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
   dimnessLevel: 0,
   readingDirection: 'LTR',
   viewMode: 'GRID',
-  sortOption: 'LAST_READ',
 };
 
 export const DEFAULT_PERSISTED_STATE: PersistedAppState = {
@@ -40,10 +39,16 @@ export async function loadPersistedState(): Promise<PersistedAppState> {
       };
     }
     const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
+    const savedPrefs =
+      parsed.preferences && typeof parsed.preferences === 'object'
+        ? { ...parsed.preferences }
+        : {};
+    // Strip legacy persisted sortOption so filters always stay session-only.
+    delete (savedPrefs as { sortOption?: unknown }).sortOption;
     return {
       preferences: {
         ...DEFAULT_PREFERENCES,
-        ...(parsed.preferences ?? {}),
+        ...savedPrefs,
       },
       watchedFolders: Array.isArray(parsed.watchedFolders)
         ? parsed.watchedFolders

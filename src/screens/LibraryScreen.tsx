@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Animated,
+  BackHandler,
   NativeScrollEvent,
   NativeSyntheticEvent,
   Pressable,
@@ -26,7 +28,6 @@ import { LibraryShimmerSkeleton } from '../components/ShimmerSkeleton';
 import { StorageSource } from '../native';
 
 const SORT_LABELS: Record<SortOption, string> = {
-  LAST_READ: 'Last Read',
   NAME_ASC: 'Name',
   DATE_ADDED: 'Date Added',
   FILE_SIZE: 'Size',
@@ -34,7 +35,6 @@ const SORT_LABELS: Record<SortOption, string> = {
 };
 
 const SORT_ORDER: SortOption[] = [
-  'LAST_READ',
   'NAME_ASC',
   'DATE_ADDED',
   'FILE_SIZE',
@@ -45,6 +45,11 @@ export function LibraryScreen() {
   const { theme } = useTheme();
   const { width } = useWindowDimensions();
   const [bubbleCollapsed, setBubbleCollapsed] = useState(false);
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [filterRowOpen, setFilterRowOpen] = useState(false);
+  const [toolbarBottomY, setToolbarBottomY] = useState(0);
+  const [filterRowBottomY, setFilterRowBottomY] = useState(0);
+  const filterAnim = useRef(new Animated.Value(0)).current;
 
   const items = useXpiderStore(state => state.items);
   const readingStates = useXpiderStore(state => state.readingStates);
@@ -52,7 +57,8 @@ export function LibraryScreen() {
   const searchOpen = useXpiderStore(state => state.searchOpen);
   const searchQuery = useXpiderStore(state => state.searchQuery);
   const viewMode = useXpiderStore(state => state.preferences.viewMode);
-  const sortOption = useXpiderStore(state => state.preferences.sortOption);
+  const sortOption = useXpiderStore(state => state.sortOption);
+  const hasActiveFilter = sortOption !== 'NAME_ASC';
   const isScanning = useXpiderStore(state => state.isScanning);
   const storageMode = useXpiderStore(state => state.storageMode);
   const storagePermissionGranted = useXpiderStore(
@@ -83,6 +89,37 @@ export function LibraryScreen() {
   const wordmarkSize = Math.round(Math.min(30, Math.max(22, width * 0.068)));
   const isCompactWidth = width < 380;
 
+  useEffect(() => {
+    if (!filterRowOpen) {
+      filterAnim.setValue(0);
+      return;
+    }
+    filterAnim.setValue(0);
+    Animated.timing(filterAnim, {
+      toValue: 1,
+      duration: 160,
+      useNativeDriver: true,
+    }).start();
+  }, [filterRowOpen, filterAnim]);
+
+  useEffect(() => {
+    if (!addMenuOpen && !filterRowOpen) {
+      return;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (addMenuOpen) {
+        setAddMenuOpen(false);
+        return true;
+      }
+      if (filterRowOpen) {
+        setFilterRowOpen(false);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [addMenuOpen, filterRowOpen]);
+
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     const list = query
@@ -95,17 +132,15 @@ export function LibraryScreen() {
       const stateA = readingStates[a.id];
       const stateB = readingStates[b.id];
       switch (sortOption) {
-        case 'NAME_ASC':
-          return compareNaturalTitles(a.title, b.title);
         case 'DATE_ADDED':
           return b.dateAdded - a.dateAdded;
         case 'FILE_SIZE':
           return b.fileSizeBytes - a.fileSizeBytes;
         case 'PROGRESS':
           return (stateB?.scrollProgress ?? 0) - (stateA?.scrollProgress ?? 0);
-        case 'LAST_READ':
+        case 'NAME_ASC':
         default:
-          return (stateB?.lastReadAt ?? 0) - (stateA?.lastReadAt ?? 0);
+          return compareNaturalTitles(a.title, b.title);
       }
     });
   }, [items, searchQuery, readingStates, sortOption]);
@@ -136,6 +171,11 @@ export function LibraryScreen() {
     StorageSource.isNativeAvailable &&
     !storagePermissionGranted &&
     watchedFolders.length === 0;
+  const filterIconColor = filterRowOpen ? theme.accent : theme.textPrimary;
+  const effectiveFilterBottomY = Math.max(
+    filterRowBottomY,
+    toolbarBottomY + 42,
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }]}>
@@ -172,6 +212,7 @@ export function LibraryScreen() {
           </Pressable>
           <Pressable
             onPress={() => {
+              setAddMenuOpen(false);
               if (searchOpen) {
                 setSearchQuery('');
                 setSearchOpen(false);
@@ -231,92 +272,239 @@ export function LibraryScreen() {
         </View>
       ) : null}
 
-      {/* Quick actions row (compact left-aligned pills, scrolls if needed on narrow screens) */}
-      <View style={styles.actionContainer}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.actionScroll}
-          contentContainerStyle={[
-            styles.actionRow,
-            { paddingHorizontal: containerPad },
-          ]}
+      {/* Unified single toolbar row: All Comic + '+' dropdown + Filter icon */}
+      <View
+        onLayout={event => {
+          const { y, height } = event.nativeEvent.layout;
+          setToolbarBottomY(y + height);
+        }}
+        style={[
+          styles.toolbarRow,
+          {
+            paddingHorizontal: containerPad,
+            borderBottomColor: theme.border,
+          },
+        ]}
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.allComicTitle, { color: theme.textPrimary }]}
         >
+          All Comic
+        </Text>
+
+        <View style={styles.toolbarActions}>
           <Pressable
-            onPress={() => pickAndOpenCbrFile()}
-            style={[
-              styles.actionChip,
-              { backgroundColor: theme.accent, borderColor: theme.accent },
-            ]}
-          >
-            <Text numberOfLines={1} style={styles.actionChipPrimaryText}>
-              + Open .cbr File
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() =>
-              isLegacyMode && !storagePermissionGranted
-                ? requestLegacyPermissionAndScan()
-                : addWatchedFolder()
-            }
-            style={[
-              styles.actionChip,
-              { backgroundColor: theme.surface, borderColor: theme.border },
+            onPress={() => {
+              setFilterRowOpen(false);
+              setAddMenuOpen(prev => !prev);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Add comic or folder"
+            accessibilityState={{ expanded: addMenuOpen }}
+            style={({ pressed }) => [
+              styles.addTriggerBtn,
+              {
+                backgroundColor: theme.accent,
+                borderColor: theme.accent,
+                opacity: pressed ? 0.88 : 1,
+              },
             ]}
           >
             <Text
-              numberOfLines={1}
-              style={[styles.actionChipText, { color: theme.textPrimary }]}
+              style={[
+                styles.addTriggerGlyph,
+                { transform: [{ rotate: addMenuOpen ? '45deg' : '0deg' }] },
+              ]}
             >
-              {isLegacyMode && !storagePermissionGranted
-                ? 'Allow Storage Access'
-                : '+ Add Comics Folder'}
+              +
             </Text>
           </Pressable>
-        </ScrollView>
-      </View>
 
-      {/* Sort bar */}
-      <View style={styles.sortContainer}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={[
-            styles.sortRow,
-            { paddingHorizontal: containerPad },
-          ]}
-          style={styles.sortScroll}
-        >
-          {SORT_ORDER.map(opt => {
-            const active = sortOption === opt;
-            return (
-              <Pressable
-                key={opt}
-                onPress={() => setSortOption(opt)}
+          <Pressable
+            onPress={() => {
+              setAddMenuOpen(false);
+              setFilterRowOpen(prev => !prev);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              hasActiveFilter
+                ? `Filter comics, active: ${SORT_LABELS[sortOption]}`
+                : 'Filter comics'
+            }
+            accessibilityState={{ expanded: filterRowOpen }}
+            style={({ pressed }) => [
+              styles.filterTriggerBtn,
+              {
+                backgroundColor: filterRowOpen
+                  ? theme.accentSoft
+                  : theme.surface,
+                borderColor: filterRowOpen ? theme.accent : theme.border,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
+          >
+            <View style={styles.funnelIcon}>
+              <View
+                style={[styles.funnelRim, { backgroundColor: filterIconColor }]}
+              />
+              <View
                 style={[
-                  styles.sortTab,
+                  styles.funnelCone,
+                  { borderTopColor: filterIconColor },
+                ]}
+              />
+              <View
+                style={[
+                  styles.funnelStem,
+                  { backgroundColor: filterIconColor },
+                ]}
+              />
+            </View>
+            {hasActiveFilter ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.filterActiveDot,
                   {
-                    borderBottomColor: active ? theme.accent : 'transparent',
+                    backgroundColor: theme.accent,
+                    borderColor: theme.background,
                   },
                 ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.sortText,
-                    {
-                      color: active ? theme.textPrimary : theme.textSecondary,
-                      fontWeight: active ? '700' : '500',
-                    },
-                  ]}
-                >
-                  {SORT_LABELS[opt]}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+              />
+            ) : null}
+          </Pressable>
+        </View>
       </View>
+
+      {/* Collapsible filter options row (appears directly below toolbar on tap, auto-hides on selection) */}
+      {filterRowOpen ? (
+        <Animated.View
+          onLayout={event => {
+            const { y, height } = event.nativeEvent.layout;
+            setFilterRowBottomY(y + height);
+          }}
+          style={[
+            styles.sortContainer,
+            {
+              backgroundColor: theme.background,
+              borderBottomColor: theme.border,
+              opacity: filterAnim,
+              transform: [
+                {
+                  translateY: filterAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-6, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.sortRowShell,
+              { paddingRight: containerPad },
+            ]}
+          >
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={[
+                styles.sortRow,
+                { paddingLeft: containerPad, paddingRight: SPACING.sm },
+              ]}
+              style={styles.sortScroll}
+            >
+              {SORT_ORDER.map(opt => {
+                const active = sortOption === opt;
+                return (
+                  <Pressable
+                    key={opt}
+                    onPress={() => {
+                      setSortOption(opt);
+                      setFilterRowOpen(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.sortTab,
+                      {
+                        borderBottomColor: active
+                          ? theme.accent
+                          : 'transparent',
+                      },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.sortText,
+                        {
+                          color: active
+                            ? theme.textPrimary
+                            : theme.textSecondary,
+                          fontWeight: active ? '700' : '500',
+                        },
+                      ]}
+                    >
+                      {SORT_LABELS[opt]}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            <View
+              style={[
+                styles.clearFilterDivider,
+                { backgroundColor: theme.border },
+              ]}
+            />
+
+            <Pressable
+              onPress={() => {
+                setSortOption('NAME_ASC');
+                setFilterRowOpen(false);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={
+                hasActiveFilter
+                  ? 'Clear filter and reset to Name'
+                  : 'Close filter options'
+              }
+              style={({ pressed }) => [
+                styles.clearFilterBtn,
+                hasActiveFilter && { backgroundColor: theme.accentSoft },
+                pressed && { opacity: 0.72 },
+              ]}
+            >
+              <View
+                style={[
+                  styles.clearCrossBar,
+                  styles.clearCrossBarA,
+                  {
+                    backgroundColor: hasActiveFilter
+                      ? theme.accent
+                      : theme.textSecondary,
+                  },
+                ]}
+              />
+              <View
+                style={[
+                  styles.clearCrossBar,
+                  styles.clearCrossBarB,
+                  {
+                    backgroundColor: hasActiveFilter
+                      ? theme.accent
+                      : theme.textSecondary,
+                  },
+                ]}
+              />
+            </Pressable>
+          </View>
+        </Animated.View>
+      ) : null}
 
       <ScrollView
         onScroll={handleScroll}
@@ -601,6 +789,107 @@ export function LibraryScreen() {
           onPress={() => openReader(resumeCandidate.item.id)}
         />
       ) : null}
+
+      {/* Outside-tap dismiss layers when filter row is open (split around the row to avoid Android elevation shadows) */}
+      {filterRowOpen && !addMenuOpen ? (
+        <>
+          <Pressable
+            accessibilityLabel="Close filter options"
+            onPress={() => setFilterRowOpen(false)}
+            style={[
+              styles.filterBackdropTop,
+              { height: toolbarBottomY },
+            ]}
+          />
+          <Pressable
+            accessibilityLabel="Close filter options"
+            onPress={() => setFilterRowOpen(false)}
+            style={[
+              styles.filterBackdropBottom,
+              { top: effectiveFilterBottomY },
+            ]}
+          />
+        </>
+      ) : null}
+
+      {/* In-tree dropdown menu so EyeComfortOverlay applies uniformly */}
+      {addMenuOpen ? (
+        <>
+          <Pressable
+            accessibilityLabel="Close menu"
+            onPress={() => setAddMenuOpen(false)}
+            style={[StyleSheet.absoluteFill, styles.menuBackdrop]}
+          />
+          <View
+            style={[
+              styles.dropdownMenu,
+              {
+                top: toolbarBottomY + 6,
+                right: containerPad,
+                backgroundColor: theme.surfaceElevated,
+                borderColor: theme.border,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => {
+                setAddMenuOpen(false);
+                pickAndOpenCbrFile();
+              }}
+              accessibilityRole="menuitem"
+              style={({ pressed }) => [
+                styles.dropdownItem,
+                pressed && { backgroundColor: theme.accentSoft },
+              ]}
+            >
+              <Text style={[styles.dropdownGlyph, { color: theme.accent }]}>
+                ◫
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.dropdownLabel, { color: theme.textPrimary }]}
+              >
+                Open New Comic
+              </Text>
+            </Pressable>
+
+            <View
+              style={[
+                styles.dropdownDivider,
+                { backgroundColor: theme.border },
+              ]}
+            />
+
+            <Pressable
+              onPress={() => {
+                setAddMenuOpen(false);
+                if (isLegacyMode && !storagePermissionGranted) {
+                  requestLegacyPermissionAndScan();
+                } else {
+                  addWatchedFolder();
+                }
+              }}
+              accessibilityRole="menuitem"
+              style={({ pressed }) => [
+                styles.dropdownItem,
+                pressed && { backgroundColor: theme.accentSoft },
+              ]}
+            >
+              <Text style={[styles.dropdownGlyph, { color: theme.accent }]}>
+                +
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.dropdownLabel, { color: theme.textPrimary }]}
+              >
+                {isLegacyMode && !storagePermissionGranted
+                  ? 'Allow Storage Access'
+                  : 'Add New Comic Folder'}
+              </Text>
+            </Pressable>
+          </View>
+        </>
+      ) : null}
     </View>
   );
 }
@@ -670,54 +959,193 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     includeFontPadding: true,
   },
-  actionContainer: {
-    flexShrink: 0,
-    flexGrow: 0,
-  },
-  actionScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
-  },
-  actionRow: {
+  toolbarRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
-    gap: 8,
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingTop: 4,
+    paddingBottom: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    flexShrink: 0,
   },
-  actionChip: {
-    minHeight: 38,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+  allComicTitle: {
+    fontSize: 15,
+    lineHeight: 22,
+    fontWeight: '600',
+    letterSpacing: 0.1,
+    flexShrink: 1,
+    includeFontPadding: true,
+  },
+  toolbarActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
+  },
+  addTriggerBtn: {
+    width: 38,
+    height: 38,
     borderRadius: RADII.pill,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionChipPrimaryText: {
+  addTriggerGlyph: {
     color: '#FBF8F1',
-    fontSize: 12.5,
-    lineHeight: 20,
-    fontWeight: '700',
+    fontSize: 22,
+    lineHeight: 24,
+    fontWeight: '500',
     textAlign: 'center',
-    textAlignVertical: 'center',
-    includeFontPadding: true,
+    includeFontPadding: false,
   },
-  actionChipText: {
-    fontSize: 12.5,
-    lineHeight: 20,
-    fontWeight: '600',
-    textAlign: 'center',
-    textAlignVertical: 'center',
-    includeFontPadding: true,
+  filterTriggerBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  funnelIcon: {
+    width: 16,
+    height: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  funnelRim: {
+    width: 14,
+    height: 2,
+    borderTopLeftRadius: 1,
+    borderTopRightRadius: 1,
+  },
+  funnelCone: {
+    width: 14,
+    height: 0,
+    borderTopWidth: 6,
+    borderLeftWidth: 5,
+    borderRightWidth: 5,
+    borderBottomWidth: 0,
+    borderLeftColor: 'transparent',
+    borderRightColor: 'transparent',
+    marginTop: -0.5,
+  },
+  funnelStem: {
+    width: 4,
+    height: 5,
+    borderBottomLeftRadius: 1,
+    borderBottomRightRadius: 1,
+    marginTop: -0.5,
+  },
+  filterActiveDot: {
+    position: 'absolute',
+    top: -1,
+    right: -1,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: 1.5,
   },
   sortContainer: {
     flexShrink: 0,
     flexGrow: 0,
-    marginTop: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  sortRowShell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  clearFilterDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 18,
+    marginRight: 8,
+  },
+  clearFilterBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    position: 'relative',
+  },
+  clearCrossBar: {
+    position: 'absolute',
+    width: 12,
+    height: 1.8,
+    borderRadius: 1,
+  },
+  clearCrossBarA: {
+    transform: [{ rotate: '45deg' }],
+  },
+  clearCrossBarB: {
+    transform: [{ rotate: '-45deg' }],
+  },
+  filterBackdropTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 40,
+    elevation: 40,
+  },
+  filterBackdropBottom: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 40,
+    elevation: 40,
+  },
+  menuBackdrop: {
+    zIndex: 40,
+    elevation: 40,
+  },
+  dropdownMenu: {
+    position: 'absolute',
+    minWidth: 214,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    paddingVertical: 4,
+    zIndex: 41,
+    elevation: 41,
+    shadowColor: '#000000',
+    shadowOpacity: 0.16,
+    shadowOffset: { width: 0, height: 8 },
+    shadowRadius: 20,
+    overflow: 'hidden',
+  },
+  dropdownItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 46,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  dropdownGlyph: {
+    width: 18,
+    fontSize: 16,
+    lineHeight: 20,
+    fontWeight: '700',
+    textAlign: 'center',
+    includeFontPadding: false,
+  },
+  dropdownLabel: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    fontWeight: '600',
+    flexShrink: 1,
+    includeFontPadding: true,
+  },
+  dropdownDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginHorizontal: 12,
   },
   sortScroll: {
-    flexGrow: 0,
-    flexShrink: 0,
+    flex: 1,
+    minWidth: 0,
   },
   sortRow: {
     flexDirection: 'row',

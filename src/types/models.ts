@@ -1,7 +1,6 @@
 export type ThemeId = 'daylight' | 'sepia' | 'slate' | 'oled';
 
 export type SortOption =
-  | 'LAST_READ'
   | 'NAME_ASC'
   | 'DATE_ADDED'
   | 'FILE_SIZE'
@@ -55,7 +54,6 @@ export interface ReaderPreferences {
   dimnessLevel: number; // 0.0 - 0.65 sub-minimum bedtime dimness
   readingDirection: ReadingDirection;
   viewMode: ViewMode;
-  sortOption: SortOption;
 }
 
 export interface FileEntryDescriptor {

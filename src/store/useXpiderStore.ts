@@ -43,6 +43,7 @@ interface XpiderState {
   activeReaderItemId: string | null;
   searchOpen: boolean;
   searchQuery: string;
+  sortOption: SortOption;
   watchedFolders: WatchedFolder[];
   items: ComicItem[];
   readingStates: Record<string, ReadingState>;
@@ -104,6 +105,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
   activeReaderItemId: null,
   searchOpen: false,
   searchQuery: '',
+  sortOption: 'NAME_ASC',
   watchedFolders: [],
   items: [],
   readingStates: {},
@@ -274,12 +276,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       return { preferences };
     }),
 
-  setSortOption: sortOption =>
-    set(state => {
-      const preferences = { ...state.preferences, sortOption };
-      persistSnapshot({ ...state, preferences });
-      return { preferences };
-    }),
+  setSortOption: sortOption => set({ sortOption }),
 
   setActiveTab: activeTab => set({ activeTab }),
   setSearchOpen: searchOpen => set({ searchOpen }),
