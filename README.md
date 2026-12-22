@@ -13,7 +13,6 @@ Personal, lightweight, ad-free Android APK for reading `.cbr` comic files offlin
 
 ## Build Release APK
 ```bash
-npm test
 cd android && ./gradlew assembleRelease
 ```
 

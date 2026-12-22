@@ -13,9 +13,6 @@ yarn-debug.log*
 yarn-error.log*
 .yarn/
 
-# Testing
-coverage/
-
 # Metro / Bundle artifacts
 .metro-health-check*
 *.jsbundle
