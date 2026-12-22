@@ -17,7 +17,10 @@ import {
   TYPOGRAPHY,
 } from '../theme/tokens';
 import { useXpiderStore } from '../store/useXpiderStore';
-import { TipsScreen } from './TipsScreen';
+import { HelpScreen } from './HelpScreen';
+import { AboutScreen } from './AboutScreen';
+
+type SettingsSubScreen = 'NONE' | 'HELP' | 'ABOUT';
 
 export function SettingsScreen() {
   const { theme, effectiveThemeId, warmthLevel, dimnessLevel } = useTheme();
@@ -48,21 +51,25 @@ export function SettingsScreen() {
   const removeWatchedFolder = useXpiderStore(state => state.removeWatchedFolder);
   const pickAndOpenCbrFile = useXpiderStore(state => state.pickAndOpenCbrFile);
 
-  const [showTips, setShowTips] = useState(false);
+  const [subScreen, setSubScreen] = useState<SettingsSubScreen>('NONE');
 
   useEffect(() => {
-    if (!showTips) {
+    if (subScreen === 'NONE') {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setShowTips(false);
+      setSubScreen('NONE');
       return true;
     });
     return () => sub.remove();
-  }, [showTips]);
+  }, [subScreen]);
 
-  if (showTips) {
-    return <TipsScreen onBack={() => setShowTips(false)} />;
+  if (subScreen === 'HELP') {
+    return <HelpScreen onBack={() => setSubScreen('NONE')} />;
+  }
+
+  if (subScreen === 'ABOUT') {
+    return <AboutScreen onBack={() => setSubScreen('NONE')} />;
   }
 
   return (
@@ -70,9 +77,6 @@ export function SettingsScreen() {
       <View style={styles.header}>
         <Text style={[styles.title, { color: theme.textPrimary }]}>
           Settings
-        </Text>
-        <Text style={[styles.subtitle, { color: theme.textSecondary }]}>
-          Eye comfort, .cbr comic folders &amp; tips
         </Text>
       </View>
 
@@ -251,18 +255,10 @@ export function SettingsScreen() {
           </View>
         </View>
 
-        <Text
-          style={[
-            styles.sectionLabel,
-            styles.sectionSpacer,
-            { color: theme.textSecondary },
-          ]}
-        >
-          .cbr Comic Storage
-        </Text>
         <View
           style={[
             styles.card,
+            styles.sectionSpacer,
             { backgroundColor: theme.surface, borderColor: theme.border },
           ]}
         >
@@ -273,7 +269,7 @@ export function SettingsScreen() {
               ? storagePermissionGranted
                 ? ' Storage permission is granted.'
                 : ' Tap below to allow storage permission.'
-              : ' Add folders directly with Android’s folder sheet (no Settings redirect).'}
+              : ' Add folders directly with Android’s folder sheet.'}
           </Text>
 
           {watchedFolders.map(folder => (
@@ -331,29 +327,17 @@ export function SettingsScreen() {
           </Pressable>
         </View>
 
-        <Text
-          style={[
-            styles.sectionLabel,
-            styles.sectionSpacer,
-            { color: theme.textSecondary },
-          ]}
-        >
-          About &amp; Help
-        </Text>
         <View
           style={[
             styles.card,
+            styles.sectionSpacer,
             { backgroundColor: theme.surface, borderColor: theme.border },
           ]}
         >
-          <Text style={[styles.rowDesc, { color: theme.textSecondary }]}>
-            Xpider • Personal offline .cbr comic reader. Zero internet
-            permission, zero ads, zero extra scanners.
-          </Text>
           <Pressable
-            onPress={() => setShowTips(true)}
+            onPress={() => setSubScreen('HELP')}
             accessibilityRole="button"
-            accessibilityLabel="Open Tips and Fixes"
+            accessibilityLabel="Open Help"
             style={({ pressed }) => [
               styles.outlineBtn,
               {
@@ -363,7 +347,24 @@ export function SettingsScreen() {
             ]}
           >
             <Text style={[styles.outlineBtnText, { color: theme.textPrimary }]}>
-              Tips &amp; Troubleshooting →
+              Help
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setSubScreen('ABOUT')}
+            accessibilityRole="button"
+            accessibilityLabel="Open About"
+            style={({ pressed }) => [
+              styles.outlineBtn,
+              {
+                borderColor: theme.border,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.outlineBtnText, { color: theme.textPrimary }]}>
+              About
             </Text>
           </Pressable>
         </View>
@@ -386,9 +387,6 @@ const styles = StyleSheet.create({
     fontFamily: TYPOGRAPHY.serifFamily,
     fontSize: 26,
     fontWeight: '700',
-  },
-  subtitle: {
-    fontSize: 13,
   },
   body: {
     paddingHorizontal: SPACING.lg,
