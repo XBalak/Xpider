@@ -1,14 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Modal,
   PanResponder,
   Pressable,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +20,7 @@ import {
   TYPOGRAPHY,
 } from '../theme/tokens';
 import { useXpiderStore } from '../store/useXpiderStore';
+import { ZoomFitMode } from '../types/models';
 import {
   fetchComicMetadata,
   prefetchAdjacentPages,
@@ -28,25 +28,48 @@ import {
   resolveComicPage,
 } from '../services/mediaCache';
 import { ArchiveEngine } from '../native';
+import {
+  ZoomableComicPage,
+  ZoomChangeEvent,
+  ZoomSingleTapEvent,
+} from '../components/ZoomableComicPage';
+
+const FIT_MODE_OPTIONS: Array<{ id: ZoomFitMode; label: string }> = [
+  { id: 'FIT_PAGE', label: 'Fit Page' },
+  { id: 'FIT_WIDTH', label: 'Fit Width' },
+  { id: 'FIT_HEIGHT', label: 'Fit Height' },
+];
+
+const DOUBLE_TAP_OPTIONS: number[] = [2, 2.5, 3.5];
 
 /**
- * Clean, smooth `.cbr` comic reader:
- * - Swipe left/right or tap edges to turn pages (LTR or RTL manga mode)
- * - Prefetches adjacent pages quietly for instant page turns
- * - Left vertical edge drag adjusts dimness; right edge adjusts warmth
+ * Industry-level `.cbr` comic reader (Mihon / Comixology zoom architecture):
+ * - Native tiled BitmapRegionDecoder zoom view (pinch, pan, fling, double-tap,
+ *   one-handed double-tap & drag quick-zoom, elastic edge-overscroll page turn)
+ * - Fit Page / Fit Width / Fit Height modes + optional Keep Zoom across pages
+ * - Prefetches adjacent pages quietly to disk for instant page turns
+ * - Left vertical edge drag adjusts dimness; right edge adjusts warmth (disabled while zoomed)
  * - Stopper ribbon pins a page to jump back to quickly
  * - Tap page counter to jump straight to any page number
  */
 export function ReaderScreen() {
   const { theme, effectiveThemeId, warmthLevel, dimnessLevel } = useTheme();
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
 
   const itemId = useXpiderStore(state => state.activeReaderItemId);
   const items = useXpiderStore(state => state.items);
   const readingStates = useXpiderStore(state => state.readingStates);
   const readingDirection = useXpiderStore(
     state => state.preferences.readingDirection,
+  );
+  const zoomFitMode = useXpiderStore(
+    state => state.preferences.zoomFitMode ?? 'FIT_PAGE',
+  );
+  const keepZoomLevel = useXpiderStore(
+    state => state.preferences.keepZoomLevel ?? false,
+  );
+  const doubleTapZoomScale = useXpiderStore(
+    state => state.preferences.doubleTapZoomScale ?? 2.5,
   );
 
   const closeReader = useXpiderStore(state => state.closeReader);
@@ -56,6 +79,11 @@ export function ReaderScreen() {
   const setDimnessLevel = useXpiderStore(state => state.setDimnessLevel);
   const setTheme = useXpiderStore(state => state.setTheme);
   const setReadingDirection = useXpiderStore(state => state.setReadingDirection);
+  const setZoomFitMode = useXpiderStore(state => state.setZoomFitMode);
+  const setKeepZoomLevel = useXpiderStore(state => state.setKeepZoomLevel);
+  const setDoubleTapZoomScale = useXpiderStore(
+    state => state.setDoubleTapZoomScale,
+  );
   const updateItemMetadata = useXpiderStore(state => state.updateItemMetadata);
   const rescanAfterMissingFile = useXpiderStore(
     state => state.rescanAfterMissingFile,
@@ -64,9 +92,15 @@ export function ReaderScreen() {
 
   const [chromeVisible, setChromeVisible] = useState(true);
   const [themeSheetOpen, setThemeSheetOpen] = useState(false);
+  const [zoomSheetOpen, setZoomSheetOpen] = useState(false);
   const [jumpModalOpen, setJumpModalOpen] = useState(false);
   const [jumpText, setJumpText] = useState('');
   const [retryToken, setRetryToken] = useState(0);
+  const [zoomResetToken, setZoomResetToken] = useState(0);
+  const [zoomState, setZoomState] = useState<{
+    isZoomed: boolean;
+    relativeScale: number;
+  }>({ isZoomed: false, relativeScale: 1 });
   const [gestureHud, setGestureHud] = useState<{
     side: 'LEFT' | 'RIGHT';
     label: string;
@@ -80,6 +114,9 @@ export function ReaderScreen() {
   const [imageError, setImageError] = useState(false);
 
   const dragStartRef = useRef({ warmth: warmthLevel, dimness: dimnessLevel });
+  const zoomStateRef = useRef(zoomState);
+  const zoomRatioRef = useRef(1);
+  zoomStateRef.current = zoomState;
   const swipeLockRef = useRef({
     itemId: '',
     currentPage: 1,
@@ -177,10 +214,25 @@ export function ReaderScreen() {
     }),
   ).current;
 
+  useEffect(() => {
+    zoomRatioRef.current = 1;
+    setZoomState({ isZoomed: false, relativeScale: 1 });
+  }, [itemId]);
+
+  useEffect(() => {
+    if (!keepZoomLevel) {
+      zoomRatioRef.current = 1;
+      setZoomState({ isZoomed: false, relativeScale: 1 });
+    }
+  }, [currentPage, keepZoomLevel]);
+
   const leftEdgeResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx),
+        g.numberActiveTouches === 1 &&
+        !zoomStateRef.current.isZoomed &&
+        Math.abs(g.dy) > 10 &&
+        Math.abs(g.dy) > Math.abs(g.dx),
       onPanResponderGrant: () => {
         dragStartRef.current.dimness =
           useXpiderStore.getState().preferences.dimnessLevel;
@@ -206,7 +258,10 @@ export function ReaderScreen() {
   const rightEdgeResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx),
+        g.numberActiveTouches === 1 &&
+        !zoomStateRef.current.isZoomed &&
+        Math.abs(g.dy) > 10 &&
+        Math.abs(g.dy) > Math.abs(g.dx),
       onPanResponderGrant: () => {
         dragStartRef.current.warmth =
           useXpiderStore.getState().preferences.warmthLevel;
@@ -228,6 +283,58 @@ export function ReaderScreen() {
       },
     }),
   ).current;
+
+  const handleZoomChange = useCallback((event: ZoomChangeEvent) => {
+    zoomRatioRef.current = event.relativeScale;
+    setZoomState(prev => {
+      const nextScale = Math.round(event.relativeScale * 10) / 10;
+      if (prev.isZoomed === event.isZoomed && prev.relativeScale === nextScale) {
+        return prev;
+      }
+      return {
+        isZoomed: event.isZoomed,
+        relativeScale: nextScale,
+      };
+    });
+  }, []);
+
+  const handleNativeSingleTap = useCallback(
+    (event: ZoomSingleTapEvent) => {
+      if (zoomStateRef.current.isZoomed) {
+        setChromeVisible(prev => !prev);
+        return;
+      }
+      const ctx = swipeLockRef.current;
+      if (!ctx.itemId) {
+        return;
+      }
+      const dirMultiplier = ctx.direction === 'RTL' ? -1 : 1;
+      if (event.xFraction < 0.24) {
+        updateProgress(ctx.itemId, ctx.currentPage - dirMultiplier);
+      } else if (event.xFraction > 0.76) {
+        updateProgress(ctx.itemId, ctx.currentPage + dirMultiplier);
+      } else {
+        setChromeVisible(prev => !prev);
+      }
+    },
+    [updateProgress],
+  );
+
+  const handleNativePageSwipe = useCallback(
+    (delta: number) => {
+      const ctx = swipeLockRef.current;
+      if (!ctx.itemId || delta === 0) {
+        return;
+      }
+      const directionalDelta = ctx.direction === 'RTL' ? -delta : delta;
+      updateProgress(ctx.itemId, ctx.currentPage + directionalDelta);
+    },
+    [updateProgress],
+  );
+
+  const handleImageError = useCallback(() => {
+    setImageError(true);
+  }, []);
 
   if (!item || !readingState) {
     return null;
@@ -253,14 +360,9 @@ export function ReaderScreen() {
     updateProgress(item.id, currentPage + directionalDelta);
   };
 
-  const handleCanvasTap = (locationX: number) => {
-    if (locationX < width * 0.24) {
-      stepPage(-1);
-    } else if (locationX > width * 0.76) {
-      stepPage(1);
-    } else {
-      setChromeVisible(prev => !prev);
-    }
+  const triggerResetZoom = () => {
+    zoomRatioRef.current = 1;
+    setZoomResetToken(prev => prev + 1);
   };
 
   const handleJumpSubmit = () => {
@@ -285,28 +387,38 @@ export function ReaderScreen() {
         </View>
       ) : null}
 
-      <View
-        {...swipeResponder.panHandlers}
-        style={[
-          styles.canvas,
-          {
-            paddingTop: insets.top + 8,
-            paddingBottom: insets.bottom + 8,
-          },
-        ]}
-      >
-        <Pressable
-          onPress={e => handleCanvasTap(e.nativeEvent.locationX)}
-          style={styles.tapArea}
+      {pageUri ? (
+        <View style={styles.canvas}>
+          <ZoomableComicPage
+            sourceUri={pageUri}
+            fitMode={zoomFitMode}
+            readingDirection={readingDirection}
+            doubleTapZoomScale={doubleTapZoomScale}
+            maxZoomScale={5.0}
+            keepZoomLevel={keepZoomLevel}
+            initialZoomRatio={keepZoomLevel ? zoomRatioRef.current : 1}
+            resetToken={zoomResetToken}
+            onSingleTap={handleNativeSingleTap}
+            onPageSwipe={handleNativePageSwipe}
+            onZoomChange={handleZoomChange}
+            onImageError={handleImageError}
+          />
+        </View>
+      ) : (
+        <View
+          {...swipeResponder.panHandlers}
+          style={[
+            styles.canvas,
+            {
+              paddingTop: insets.top + 8,
+              paddingBottom: insets.bottom + 8,
+            },
+          ]}
         >
-          {pageUri ? (
-            <Image
-              source={{ uri: pageUri }}
-              style={styles.pageImage}
-              resizeMode="contain"
-              onError={() => setImageError(true)}
-            />
-          ) : (
+          <Pressable
+            onPress={() => setChromeVisible(prev => !prev)}
+            style={styles.tapArea}
+          >
             <View style={styles.statusBox}>
               {isLoading ? (
                 <>
@@ -381,19 +493,47 @@ export function ReaderScreen() {
                 </>
               )}
             </View>
-          )}
-        </Pressable>
-      </View>
+          </Pressable>
+        </View>
+      )}
 
-      {/* Eye-comfort edge swipe strips */}
-      <View
-        {...leftEdgeResponder.panHandlers}
-        style={[styles.edgeStrip, styles.leftEdge]}
-      />
-      <View
-        {...rightEdgeResponder.panHandlers}
-        style={[styles.edgeStrip, styles.rightEdge]}
-      />
+      {/* Eye-comfort edge swipe strips (yield completely while zoomed in) */}
+      {!zoomState.isZoomed ? (
+        <>
+          <View
+            {...leftEdgeResponder.panHandlers}
+            style={[styles.edgeStrip, styles.leftEdge]}
+          />
+          <View
+            {...rightEdgeResponder.panHandlers}
+            style={[styles.edgeStrip, styles.rightEdge]}
+          />
+        </>
+      ) : null}
+
+      {/* Floating zoom level pill (always visible while zoomed for 1-tap reset) */}
+      {zoomState.isZoomed ? (
+        <Pressable
+          onPress={triggerResetZoom}
+          accessibilityRole="button"
+          accessibilityLabel="Reset zoom to fit"
+          style={[
+            styles.zoomResetPill,
+            {
+              top: insets.top + SPACING.sm,
+              backgroundColor: theme.overlayPill,
+              borderColor: theme.overlayPillBorder,
+            },
+          ]}
+        >
+          <Text style={[styles.zoomResetText, { color: theme.textPrimary }]}>
+            {zoomState.relativeScale.toFixed(1)}×
+          </Text>
+          <Text style={[styles.zoomResetAction, { color: theme.accent }]}>
+            ↺ Reset
+          </Text>
+        </Pressable>
+      ) : null}
 
       {gestureHud ? (
         <View
@@ -563,6 +703,38 @@ export function ReaderScreen() {
             </Pressable>
 
             <Pressable
+              onPress={() => setZoomSheetOpen(true)}
+              style={styles.toolBtn}
+            >
+              <Text
+                style={[
+                  styles.toolIcon,
+                  {
+                    color:
+                      zoomState.isZoomed || zoomFitMode !== 'FIT_PAGE' || keepZoomLevel
+                        ? theme.accent
+                        : theme.textPrimary,
+                  },
+                ]}
+              >
+                ⊡
+              </Text>
+              <Text
+                style={[
+                  styles.toolLabel,
+                  {
+                    color:
+                      zoomState.isZoomed || zoomFitMode !== 'FIT_PAGE' || keepZoomLevel
+                        ? theme.accent
+                        : theme.textSecondary,
+                  },
+                ]}
+              >
+                Zoom
+              </Text>
+            </Pressable>
+
+            <Pressable
               onPress={() => setThemeSheetOpen(true)}
               style={styles.toolBtn}
             >
@@ -676,6 +848,151 @@ export function ReaderScreen() {
         </View>
       </Modal>
 
+      {/* Zoom & Fit Mode Modal */}
+      <Modal
+        visible={zoomSheetOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setZoomSheetOpen(false)}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.modalTitle, { color: theme.textPrimary }]}>
+              Zoom &amp; Fit
+            </Text>
+
+            <View style={styles.optionGroup}>
+              <Text
+                style={[styles.optionLabel, { color: theme.textSecondary }]}
+              >
+                Page Fit Mode
+              </Text>
+              <View style={styles.chipRow}>
+                {FIT_MODE_OPTIONS.map(opt => {
+                  const active = zoomFitMode === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => setZoomFitMode(opt.id)}
+                      style={[
+                        styles.optionChip,
+                        {
+                          backgroundColor: active
+                            ? theme.accentSoft
+                            : theme.surfaceElevated,
+                          borderColor: active ? theme.accent : theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? theme.accent : theme.textPrimary,
+                          fontSize: 12,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.optionGroup}>
+              <Text
+                style={[styles.optionLabel, { color: theme.textSecondary }]}
+              >
+                Double-Tap Zoom Level
+              </Text>
+              <View style={styles.chipRow}>
+                {DOUBLE_TAP_OPTIONS.map(mult => {
+                  const active = Math.abs(doubleTapZoomScale - mult) < 0.05;
+                  return (
+                    <Pressable
+                      key={mult}
+                      onPress={() => setDoubleTapZoomScale(mult)}
+                      style={[
+                        styles.optionChip,
+                        {
+                          backgroundColor: active
+                            ? theme.accentSoft
+                            : theme.surfaceElevated,
+                          borderColor: active ? theme.accent : theme.border,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: active ? theme.accent : theme.textPrimary,
+                          fontSize: 12,
+                          fontWeight: '700',
+                        }}
+                      >
+                        {mult}×
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={styles.switchRow}>
+              <View style={styles.switchCopy}>
+                <Text
+                  style={[styles.switchTitle, { color: theme.textPrimary }]}
+                >
+                  Keep Zoom Across Pages
+                </Text>
+                <Text
+                  style={[styles.switchDesc, { color: theme.textSecondary }]}
+                >
+                  Locks your zoom ratio when flipping pages
+                </Text>
+              </View>
+              <Switch
+                value={keepZoomLevel}
+                onValueChange={setKeepZoomLevel}
+                trackColor={{ false: theme.border, true: theme.accent }}
+              />
+            </View>
+
+            <Text style={[styles.zoomHint, { color: theme.textSecondary }]}>
+              Pinch • Double-tap • Double-tap &amp; drag • Drag at edge to turn
+            </Text>
+
+            <View style={styles.modalActions}>
+              {zoomState.isZoomed ? (
+                <Pressable
+                  onPress={() => {
+                    triggerResetZoom();
+                    setZoomSheetOpen(false);
+                  }}
+                  style={styles.modalCancel}
+                >
+                  <Text style={{ color: theme.accent, fontWeight: '700' }}>
+                    Reset Zoom
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => setZoomSheetOpen(false)}
+                style={[styles.modalSave, { backgroundColor: theme.accent }]}
+              >
+                <Text style={{ color: '#FBF8F1', fontWeight: '700' }}>
+                  Done
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
       {/* Quick Theme Modal */}
       <Modal
         visible={themeSheetOpen}
@@ -750,10 +1067,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  pageImage: {
-    width: '100%',
-    height: '100%',
   },
   statusBox: {
     paddingHorizontal: SPACING.xxl,
@@ -881,6 +1194,70 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  zoomResetPill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    zIndex: 14,
+  },
+  zoomResetText: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  zoomResetAction: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  optionGroup: {
+    gap: 8,
+  },
+  optionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.7,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  optionChip: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  switchCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  switchTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  switchDesc: {
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  zoomHint: {
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
   },
   topBar: {
     position: 'absolute',

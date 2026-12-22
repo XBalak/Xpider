@@ -12,6 +12,7 @@ import {
   ThemeId,
   ViewMode,
   WatchedFolder,
+  ZoomFitMode,
 } from '../types/models';
 import { ArchiveEngine, StorageSource } from '../native';
 import {
@@ -65,6 +66,9 @@ interface XpiderState {
   setDimnessLevel: (level: number) => void;
   setReadingDirection: (dir: ReadingDirection) => void;
   setViewMode: (mode: ViewMode) => void;
+  setZoomFitMode: (mode: ZoomFitMode) => void;
+  setKeepZoomLevel: (enabled: boolean) => void;
+  setDoubleTapZoomScale: (scale: number) => void;
   setSortOption: (option: SortOption | null) => void;
   setActiveTab: (tab: AppTab) => void;
   setSearchOpen: (open: boolean) => void;
@@ -339,6 +343,30 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
   setViewMode: viewMode =>
     set(state => {
       const preferences = { ...state.preferences, viewMode };
+      persistSnapshot({ ...state, preferences });
+      return { preferences };
+    }),
+
+  setZoomFitMode: zoomFitMode =>
+    set(state => {
+      const preferences = { ...state.preferences, zoomFitMode };
+      persistSnapshot({ ...state, preferences });
+      return { preferences };
+    }),
+
+  setKeepZoomLevel: keepZoomLevel =>
+    set(state => {
+      const preferences = { ...state.preferences, keepZoomLevel };
+      persistSnapshot({ ...state, preferences });
+      return { preferences };
+    }),
+
+  setDoubleTapZoomScale: scale =>
+    set(state => {
+      const preferences = {
+        ...state.preferences,
+        doubleTapZoomScale: clamp(scale, 1.5, 5.0),
+      };
       persistSnapshot({ ...state, preferences });
       return { preferences };
     }),

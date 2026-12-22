@@ -10,6 +10,8 @@ export type ViewMode = 'GRID' | 'LIST';
 
 export type ReadingDirection = 'LTR' | 'RTL';
 
+export type ZoomFitMode = 'FIT_PAGE' | 'FIT_WIDTH' | 'FIT_HEIGHT';
+
 export type AppTab = 'LIBRARY' | 'SETTINGS';
 
 export type StorageMode =
@@ -81,6 +83,9 @@ export interface ReaderPreferences {
   readingDirection: ReadingDirection;
   viewMode: ViewMode;
   hasSeenStoragePrompt?: boolean;
+  zoomFitMode?: ZoomFitMode;
+  keepZoomLevel?: boolean;
+  doubleTapZoomScale?: number;
 }
 
 export interface FileEntryDescriptor {

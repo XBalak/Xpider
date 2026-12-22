@@ -46,6 +46,11 @@ const HELP_ITEMS: HelpItem[] = [
     body: 'Adjust Blue-Light Warmth or Night Dimness in Settings.',
   },
   {
+    id: 'zoom-gestures',
+    title: 'Zooming & panning pages',
+    body: 'Pinch to zoom, double-tap to zoom in/out, or double-tap and drag up/down for one-handed zoom. Tap Zoom in the reader bar for Fit Page, Fit Width, Fit Height, and Keep Zoom.',
+  },
+  {
     id: 'save-place',
     title: 'Save your spot',
     body: 'Tap Pin Page inside the reader to save a stop ribbon.',

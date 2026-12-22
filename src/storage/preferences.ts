@@ -11,6 +11,9 @@ export const DEFAULT_PREFERENCES: ReaderPreferences = {
   readingDirection: 'LTR',
   viewMode: 'GRID',
   hasSeenStoragePrompt: false,
+  zoomFitMode: 'FIT_PAGE',
+  keepZoomLevel: false,
+  doubleTapZoomScale: 2.5,
 };
 
 export const DEFAULT_PERSISTED_STATE: PersistedAppState = {
