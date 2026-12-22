@@ -39,9 +39,10 @@ export function buildComicItem(
   if (!isCbrFilename(entry.name)) {
     return null;
   }
-  const id = buildComicId(entry.uri);
+  const id = existing?.id ?? buildComicId(entry.uri);
   const unchanged =
     existing &&
+    existing.uri === entry.uri &&
     existing.fileSizeBytes === entry.sizeBytes &&
     existing.lastModified === entry.lastModified;
 
@@ -59,6 +60,9 @@ export function buildComicItem(
     coverCachePath: unchanged ? existing.coverCachePath : undefined,
     coverPalette: existing?.coverPalette ?? pickCoverPalette(id),
     isSingleFile,
+    sourceType: entry.sourceType ?? existing?.sourceType,
+    contentHash: entry.contentHash ?? existing?.contentHash,
+    containerType: unchanged ? existing.containerType : undefined,
   };
 }
 

@@ -1,13 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
 import { ComicItem } from '../types/models';
 import { RADII, TYPOGRAPHY } from '../theme/tokens';
 import { normalizeFileUri } from '../services/mediaCache';
+import { useXpiderStore } from '../store/useXpiderStore';
 
 interface BookCoverArtProps {
   item: ComicItem;
   compact?: boolean;
-  showBadge?: boolean;
 }
 
 /**
@@ -17,13 +17,21 @@ interface BookCoverArtProps {
 export function BookCoverArt({
   item,
   compact = false,
-  showBadge = true,
 }: BookCoverArtProps) {
   const [failedUri, setFailedUri] = useState<string | null>(null);
+  const recoverMissingCover = useXpiderStore(
+    state => state.recoverMissingCover,
+  );
   const coverUri = item.coverCachePath
     ? normalizeFileUri(item.coverCachePath)
     : null;
   const showImage = Boolean(coverUri && coverUri !== failedUri);
+
+  useEffect(() => {
+    if (!coverUri && failedUri !== null) {
+      setFailedUri(null);
+    }
+  }, [coverUri, failedUri]);
 
   const [base, mid, dark] = item.coverPalette;
   const isLightBase = isColorLight(base);
@@ -42,7 +50,10 @@ export function BookCoverArt({
           source={{ uri: coverUri }}
           style={StyleSheet.absoluteFill}
           resizeMode="cover"
-          onError={() => setFailedUri(coverUri)}
+          onError={() => {
+            setFailedUri(coverUri);
+            recoverMissingCover(item.id);
+          }}
         />
       ) : (
         <>
@@ -77,12 +88,6 @@ export function BookCoverArt({
           ) : null}
         </>
       )}
-
-      {showBadge && !compact ? (
-        <View style={[styles.badge, showImage && styles.badgeOverImage]}>
-          <Text style={styles.badgeText}>CBR</Text>
-        </View>
-      ) : null}
     </View>
   );
 }
@@ -160,24 +165,5 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 20,
     letterSpacing: -0.2,
-  },
-  badge: {
-    alignSelf: 'flex-end',
-    backgroundColor: 'rgba(18, 20, 24, 0.74)',
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 6,
-    zIndex: 2,
-  },
-  badgeOverImage: {
-    position: 'absolute',
-    right: 10,
-    bottom: 10,
-  },
-  badgeText: {
-    color: '#F4EFE4',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.6,
   },
 });

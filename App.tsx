@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import {
+  Alert,
   AppState,
   BackHandler,
   DeviceEventEmitter,
@@ -17,7 +18,7 @@ import {
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { useXpiderStore } from './src/store/useXpiderStore';
 import { AppTab, FileEntryDescriptor } from './src/types/models';
-import { EXTERNAL_FILE_EVENT } from './src/native';
+import { EXTERNAL_FILE_ERROR_EVENT, EXTERNAL_FILE_EVENT } from './src/native';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -78,6 +79,10 @@ function AppShell() {
     state => state.checkPendingExternalFile,
   );
   const handleExternalFile = useXpiderStore(state => state.handleExternalFile);
+  const setNoticeMessage = useXpiderStore(state => state.setNoticeMessage);
+  const recheckStoragePermissionAndScan = useXpiderStore(
+    state => state.recheckStoragePermissionAndScan,
+  );
 
   useEffect(() => {
     hydrate().catch(() => {});
@@ -89,9 +94,19 @@ function AppShell() {
         }
       },
     );
+    const errorEventSub = DeviceEventEmitter.addListener(
+      EXTERNAL_FILE_ERROR_EVENT,
+      (message: string) => {
+        if (message) {
+          setNoticeMessage(message);
+          Alert.alert('Unsupported File', message);
+        }
+      },
+    );
     const appStateSub = AppState.addEventListener('change', nextState => {
       if (nextState === 'active') {
         checkPendingExternalFile().catch(() => {});
+        recheckStoragePermissionAndScan().catch(() => {});
       }
     });
     const backSub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -113,10 +128,17 @@ function AppShell() {
     });
     return () => {
       eventSub.remove();
+      errorEventSub.remove();
       appStateSub.remove();
       backSub.remove();
     };
-  }, [hydrate, checkPendingExternalFile, handleExternalFile]);
+  }, [
+    hydrate,
+    checkPendingExternalFile,
+    handleExternalFile,
+    setNoticeMessage,
+    recheckStoragePermissionAndScan,
+  ]);
 
   const useSideRail = width >= 840;
 

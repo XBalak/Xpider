@@ -32,6 +32,15 @@ function createUnavailableStorageStub(): StorageSourceModule {
     async releaseFolderPermission() {
       return;
     },
+    async resolveCanonicalUri() {
+      return null;
+    },
+    async fileExists() {
+      return true;
+    },
+    async deleteManagedFile() {
+      return false;
+    },
     async getInitialOpenedFile() {
       return null;
     },
@@ -66,6 +75,9 @@ function createUnavailableArchiveStub(): ArchiveEngineModule {
     async extractPageToCache() {
       throw new Error('Native CBR decoder is not linked in this environment.');
     },
+    async getCacheUsageBytes() {
+      return 0;
+    },
     async clearCache() {
       return 0;
     },
@@ -87,6 +99,9 @@ export const StorageSource: StorageSourceModule = rawStorage
       pickCbrFile: () => rawStorage.pickCbrFile(),
       listEntries: (uri, recursive) => rawStorage.listEntries(uri, recursive),
       releaseFolderPermission: uri => rawStorage.releaseFolderPermission(uri),
+      resolveCanonicalUri: uri => rawStorage.resolveCanonicalUri(uri),
+      fileExists: uri => rawStorage.fileExists(uri),
+      deleteManagedFile: uri => rawStorage.deleteManagedFile(uri),
       getInitialOpenedFile: () => rawStorage.getInitialOpenedFile(),
     }
   : createUnavailableStorageStub();
@@ -116,8 +131,10 @@ export const ArchiveEngine: ArchiveEngineModule = rawArchive
         rawArchive.extractCoverToCache(uri, key),
       extractPageToCache: (uri, pageIndex, key) =>
         rawArchive.extractPageToCache(uri, pageIndex, key),
+      getCacheUsageBytes: () => rawArchive.getCacheUsageBytes(),
       clearCache: () => rawArchive.clearCache(),
     }
   : createUnavailableArchiveStub();
 
 export const EXTERNAL_FILE_EVENT = 'XpiderExternalFileOpened';
+export const EXTERNAL_FILE_ERROR_EVENT = 'XpiderExternalFileError';

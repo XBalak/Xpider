@@ -4,13 +4,16 @@ import { PersistedAppState, ReaderPreferences } from '../types/models';
 const STATE_KEY = 'xpider_cbr_state_v1';
 
 export const DEFAULT_PREFERENCES: ReaderPreferences = {
-  themeId: 'daylight',
-  followSystemDark: true,
+  themeId: 'sepia',
+  followSystemDark: false,
   warmthLevel: 0.04,
   dimnessLevel: 0,
   readingDirection: 'LTR',
   viewMode: 'GRID',
-  sortOption: 'LAST_READ',
+  hasSeenStoragePrompt: false,
+  zoomFitMode: 'FIT_PAGE',
+  keepZoomLevel: false,
+  doubleTapZoomScale: 2.5,
 };
 
 export const DEFAULT_PERSISTED_STATE: PersistedAppState = {
@@ -40,17 +43,24 @@ export async function loadPersistedState(): Promise<PersistedAppState> {
       };
     }
     const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
+    const savedPrefs =
+      parsed.preferences && typeof parsed.preferences === 'object'
+        ? { ...parsed.preferences }
+        : {};
+    // Strip legacy persisted sortOption so filters always stay session-only.
+    delete (savedPrefs as { sortOption?: unknown }).sortOption;
     return {
       preferences: {
         ...DEFAULT_PREFERENCES,
-        ...(parsed.preferences ?? {}),
+        ...savedPrefs,
       },
       watchedFolders: Array.isArray(parsed.watchedFolders)
         ? parsed.watchedFolders
         : [],
       items: Array.isArray(parsed.items)
         ? parsed.items.filter(item =>
-            typeof item?.fileName === 'string'
+            typeof item?.fileName === 'string' &&
+            item.sourceType !== 'TEMP_SESSION'
               ? item.fileName.toLowerCase().endsWith('.cbr')
               : false,
           )
@@ -75,7 +85,28 @@ export function savePersistedState(state: PersistedAppState): void {
     return;
   }
   try {
-    NativePrefs.setString(STATE_KEY, JSON.stringify(state)).catch(() => {});
+    // Never persist ephemeral third-party session URIs into the saved library.
+    const tempIds = new Set<string>();
+    const items = state.items.filter(item => {
+      if (item.sourceType === 'TEMP_SESSION') {
+        tempIds.add(item.id);
+        return false;
+      }
+      return true;
+    });
+    let readingStates = state.readingStates;
+    if (tempIds.size > 0) {
+      readingStates = { ...state.readingStates };
+      for (const id of tempIds) {
+        delete readingStates[id];
+      }
+    }
+    const payload: PersistedAppState = {
+      ...state,
+      items,
+      readingStates,
+    };
+    NativePrefs.setString(STATE_KEY, JSON.stringify(payload)).catch(() => {});
   } catch {
     // Never crash UI on persistence errors
   }

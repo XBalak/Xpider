@@ -16,6 +16,7 @@ import java.util.List;
  * - XpiderStorage (legacy runtime popup on Android <= 10, SAF folder/file picker on 11+, ACTION_VIEW)
  * - XpiderArchive (UnRAR C++ + ZIP fallback for .cbr archives + LRU disk cache)
  * - XpiderPrefs (SharedPreferences for themes, folders, and reading progress)
+ * - XpiderZoomPage (native tiled BitmapRegionDecoder zoom/pan/fling comic page view)
  */
 public class XpiderPackage implements ReactPackage {
     @NonNull
@@ -31,6 +32,6 @@ public class XpiderPackage implements ReactPackage {
     @NonNull
     @Override
     public List<ViewManager> createViewManagers(@NonNull ReactApplicationContext reactContext) {
-        return Collections.emptyList();
+        return Collections.singletonList(new XpiderZoomPageManager());
     }
 }
