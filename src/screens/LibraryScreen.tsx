@@ -239,18 +239,26 @@ export function LibraryScreen() {
         <View style={styles.headerActions}>
           <Pressable
             onPress={() => runScan()}
+            disabled={isScanning}
+            accessibilityRole="button"
+            accessibilityLabel="Scan device for comics"
+            accessibilityState={{ busy: isScanning, disabled: isScanning }}
             style={[
               styles.iconPill,
-              isCompactWidth && styles.iconPillCompact,
+              isCompactWidth ? styles.iconPillCompact : styles.scanPillWide,
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
-            <Text
-              numberOfLines={1}
-              style={[styles.iconPillText, { color: theme.textSecondary }]}
-            >
-              {isScanning ? '…' : isCompactWidth ? '↻' : '↻ Scan'}
-            </Text>
+            {isScanning ? (
+              <ActivityIndicator size="small" color={theme.accent} />
+            ) : (
+              <Text
+                numberOfLines={1}
+                style={[styles.iconPillText, { color: theme.textSecondary }]}
+              >
+                {isCompactWidth ? '↻' : '↻ Scan'}
+              </Text>
+            )}
           </Pressable>
           <Pressable
             onPress={() => {
@@ -1073,6 +1081,9 @@ const styles = StyleSheet.create({
   },
   iconPillCompact: {
     paddingHorizontal: 10,
+  },
+  scanPillWide: {
+    minWidth: 74,
   },
   iconPillSquare: {
     paddingHorizontal: 10,
