@@ -57,7 +57,9 @@ export function ReaderScreen() {
   const setTheme = useXpiderStore(state => state.setTheme);
   const setReadingDirection = useXpiderStore(state => state.setReadingDirection);
   const updateItemMetadata = useXpiderStore(state => state.updateItemMetadata);
-  const relinkComicFile = useXpiderStore(state => state.relinkComicFile);
+  const rescanAfterMissingFile = useXpiderStore(
+    state => state.rescanAfterMissingFile,
+  );
   const removeComicItem = useXpiderStore(state => state.removeComicItem);
 
   const [chromeVisible, setChromeVisible] = useState(true);
@@ -65,7 +67,6 @@ export function ReaderScreen() {
   const [jumpModalOpen, setJumpModalOpen] = useState(false);
   const [jumpText, setJumpText] = useState('');
   const [retryToken, setRetryToken] = useState(0);
-  const [relinkNotice, setRelinkNotice] = useState<string | null>(null);
   const [gestureHud, setGestureHud] = useState<{
     side: 'LEFT' | 'RIGHT';
     label: string;
@@ -127,7 +128,6 @@ export function ReaderScreen() {
     }
     let cancelled = false;
     setImageError(false);
-    setRelinkNotice(null);
     setPageState({ requestKey, loading: true, result: null });
 
     resolveComicPage(item, currentPage)
@@ -248,16 +248,6 @@ export function ReaderScreen() {
     readingState.stopperPage !== null &&
     readingState.stopperPage !== currentPage;
 
-  const handleRelink = async () => {
-    setRelinkNotice(null);
-    const outcome = await relinkComicFile(item.id);
-    if (outcome.ok) {
-      setRetryToken(prev => prev + 1);
-    } else if (outcome.error) {
-      setRelinkNotice(outcome.error);
-    }
-  };
-
   const stepPage = (delta: number) => {
     const directionalDelta = readingDirection === 'RTL' ? -delta : delta;
     updateProgress(item.id, currentPage + directionalDelta);
@@ -329,67 +319,36 @@ export function ReaderScreen() {
                 <>
                   <Text style={styles.statusTitle}>
                     {isSourceUnavailable
-                      ? errorCode === 'SOURCE_EXPIRED'
-                        ? 'File Access Expired'
-                        : 'File Moved or Deleted'
+                      ? 'File not found'
                       : `${item.title} — Page ${currentPage}`}
                   </Text>
                   <Text style={styles.statusCopy}>
-                    {imageError
-                      ? 'Could not display this page image.'
-                      : currentResult?.errorMessage ??
-                        'Unable to extract this comic page.'}
+                    {isSourceUnavailable
+                      ? 'This file may have been moved or deleted. Tap Scan to refresh your library.'
+                      : imageError
+                        ? 'Could not display this page image.'
+                        : currentResult?.errorMessage ??
+                          'Unable to extract this comic page.'}
                   </Text>
-                  {relinkNotice ? (
-                    <Text style={styles.statusNotice}>{relinkNotice}</Text>
-                  ) : null}
                   {isSourceUnavailable ? (
                     <View style={styles.recoveryActions}>
-                      {item.sourceType === 'TEMP_SESSION' ? (
-                        <Pressable
-                          onPress={closeReader}
-                          style={[
-                            styles.retryBtn,
-                            { backgroundColor: theme.accent },
-                          ]}
-                        >
-                          <Text style={styles.retryBtnText}>
-                            Back to Library
-                          </Text>
-                        </Pressable>
-                      ) : (
-                        <>
-                          <Pressable
-                            onPress={handleRelink}
-                            style={[
-                              styles.retryBtn,
-                              { backgroundColor: theme.accent },
-                            ]}
-                          >
-                            <Text style={styles.retryBtnText}>
-                              Re-locate File
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            onPress={() => {
-                              removeComicItem(item.id).catch(() => {});
-                            }}
-                            style={styles.secondaryActionBtn}
-                          >
-                            <Text style={styles.secondaryActionText}>
-                              Remove from Library
-                            </Text>
-                          </Pressable>
-                        </>
-                      )}
-                      {errorCode === 'SOURCE_MISSING' ? (
-                        <Pressable
-                          onPress={() => setRetryToken(prev => prev + 1)}
-                          style={styles.textActionBtn}
-                        >
-                          <Text style={styles.textActionLabel}>Try Again</Text>
-                        </Pressable>
-                      ) : null}
+                      <Pressable
+                        onPress={() => {
+                          rescanAfterMissingFile(item.id).catch(() => {});
+                        }}
+                        style={[
+                          styles.retryBtn,
+                          { backgroundColor: theme.accent },
+                        ]}
+                      >
+                        <Text style={styles.retryBtnText}>↻ Scan</Text>
+                      </Pressable>
+                      <Pressable
+                        onPress={closeReader}
+                        style={styles.secondaryActionBtn}
+                      >
+                        <Text style={styles.secondaryActionText}>Cancel</Text>
+                      </Pressable>
                     </View>
                   ) : isUnsupportedFormat ? (
                     <Pressable

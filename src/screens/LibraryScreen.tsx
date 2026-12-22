@@ -70,13 +70,19 @@ export function LibraryScreen() {
     state => state.storagePermissionGranted,
   );
   const noticeMessage = useXpiderStore(state => state.noticeMessage);
-  const lastScanSummary = useXpiderStore(state => state.lastScanSummary);
+  const missingFileItemId = useXpiderStore(state => state.missingFileItemId);
 
   const setSearchOpen = useXpiderStore(state => state.setSearchOpen);
   const setSearchQuery = useXpiderStore(state => state.setSearchQuery);
   const setViewMode = useXpiderStore(state => state.setViewMode);
   const setSortOption = useXpiderStore(state => state.setSortOption);
   const openReader = useXpiderStore(state => state.openReader);
+  const dismissMissingFilePrompt = useXpiderStore(
+    state => state.dismissMissingFilePrompt,
+  );
+  const rescanAfterMissingFile = useXpiderStore(
+    state => state.rescanAfterMissingFile,
+  );
   const runScan = useXpiderStore(state => state.runScan);
   const clearNotice = useXpiderStore(state => state.clearNotice);
   const dismissStoragePrompt = useXpiderStore(
@@ -568,34 +574,6 @@ export function LibraryScreen() {
           </Pressable>
         ) : null}
 
-        {isScanning && items.length > 0 ? (
-          <View
-            style={[
-              styles.scanBanner,
-              styles.scanBannerRow,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <ActivityIndicator size="small" color={theme.accent} />
-            <Text style={[styles.scanBannerText, { color: theme.textSecondary }]}>
-              Scanning device for .cbr comics…
-            </Text>
-          </View>
-        ) : lastScanSummary && lastScanSummary.totalFilesFound > 0 ? (
-          <View
-            style={[
-              styles.scanBanner,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <Text style={[styles.scanBannerText, { color: theme.textSecondary }]}>
-              {lastScanSummary.totalFilesFound}{' '}
-              {lastScanSummary.totalFilesFound === 1 ? '.cbr comic' : '.cbr comics'}{' '}
-              ready offline
-            </Text>
-          </View>
-        ) : null}
-
         {isScanning && items.length === 0 ? (
           <View
             style={[
@@ -623,7 +601,7 @@ export function LibraryScreen() {
               {items.length > 0
                 ? 'No Matching Comics'
                 : needsSourceSetup
-                  ? 'Find Your .cbr Comics'
+                  ? 'Find Your Comics'
                   : 'No .cbr Files Found'}
             </Text>
             <Text style={[styles.emptyCopy, { color: theme.textSecondary }]}>
@@ -632,7 +610,7 @@ export function LibraryScreen() {
                 : supportsAutoScan && !storagePermissionGranted
                   ? isLegacyMode
                     ? 'Allow storage permission to automatically find all .cbr comic files on your phone.'
-                    : 'Allow All Files Access so Xpider can automatically detect all .cbr comics across Downloads, WhatsApp, Telegram, and SD card.'
+                    : 'Allow All Files Access so Xpider can automatically detect all comics.'
                   : 'No .cbr comic files were found on your device. You can tap Scan to check again, or pick a folder manually.'}
             </Text>
 
@@ -1001,6 +979,57 @@ export function LibraryScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* File not found pop-up */}
+      <Modal
+        visible={missingFileItemId !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => dismissMissingFilePrompt()}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.scrim }]}>
+          <View
+            style={[
+              styles.permissionModalCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.emptyTitle, { color: theme.textPrimary }]}>
+              File not found
+            </Text>
+            <Text style={[styles.emptyCopy, { color: theme.textSecondary }]}>
+              This file may have been moved or deleted. Tap Scan to refresh your
+              library.
+            </Text>
+            <View style={styles.emptyBtnStack}>
+              <Pressable
+                onPress={() => {
+                  rescanAfterMissingFile().catch(() => {});
+                }}
+                style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={styles.primaryBtnText}>↻ Scan</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => dismissMissingFilePrompt()}
+                style={[
+                  styles.secondaryBtn,
+                  {
+                    borderColor: theme.border,
+                    backgroundColor: theme.background,
+                  },
+                ]}
+              >
+                <Text
+                  style={[styles.secondaryBtnText, { color: theme.textPrimary }]}
+                >
+                  Cancel
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1293,22 +1322,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
     fontWeight: '500',
-  },
-  scanBanner: {
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    marginBottom: SPACING.md,
-  },
-  scanBannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  scanBannerText: {
-    fontSize: 12,
-    lineHeight: 16,
   },
   scanningCard: {
     borderRadius: RADII.xl,

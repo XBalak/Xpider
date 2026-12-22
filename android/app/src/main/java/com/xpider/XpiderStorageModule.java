@@ -12,6 +12,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.provider.DocumentsContract;
@@ -408,14 +409,23 @@ public class XpiderStorageModule extends ReactContextBaseJavaModule implements A
                                     childDirs.add(docId + "\0" + name);
                                 }
                             } else if (isCbrFilename(name) && size > 0L) {
-                                Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                                Uri rawFileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId);
+                                File canonicalFile = resolveCanonicalFile(rawFileUri);
+                                Uri effectiveUri = canonicalFile != null ? Uri.fromFile(canonicalFile) : rawFileUri;
+                                long effectiveSize = canonicalFile != null ? canonicalFile.length() : size;
+                                long effectiveMod = canonicalFile != null && canonicalFile.lastModified() > 0L
+                                    ? canonicalFile.lastModified()
+                                    : lastMod;
+                                String effectiveSourceType = canonicalFile != null
+                                    ? SOURCE_LEGACY_FILE
+                                    : SOURCE_SAF_PERSISTABLE;
                                 WritableMap map = Arguments.createMap();
-                                map.putString("uri", fileUri.toString());
+                                map.putString("uri", effectiveUri.toString());
                                 map.putString("name", name);
-                                map.putDouble("sizeBytes", (double) size);
-                                map.putDouble("lastModified", (double) lastMod);
+                                map.putDouble("sizeBytes", (double) effectiveSize);
+                                map.putDouble("lastModified", (double) effectiveMod);
                                 map.putString("folderName", node.folderName);
-                                map.putString("sourceType", SOURCE_SAF_PERSISTABLE);
+                                map.putString("sourceType", effectiveSourceType);
                                 folderFiles.pushMap(map);
                             }
                         }
@@ -450,6 +460,70 @@ public class XpiderStorageModule extends ReactContextBaseJavaModule implements A
                 promise.reject("PERMISSION_REVOKED", "Folder permission was removed. Re-select the folder to continue.", se);
             } catch (Exception e) {
                 promise.reject("LIST_ERROR", "Failed to scan folder: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    @ReactMethod
+    public void resolveCanonicalUri(String uriString, Promise promise) {
+        ioExecutor.execute(() -> {
+            try {
+                if (uriString == null || uriString.isEmpty()) {
+                    promise.resolve(null);
+                    return;
+                }
+                Uri uri = Uri.parse(uriString);
+                if ("file".equals(uri.getScheme())) {
+                    String path = uri.getPath();
+                    if (path != null && !path.isEmpty()) {
+                        File f = new File(path);
+                        if (f.exists() && f.isFile()) {
+                            promise.resolve(Uri.fromFile(f.getCanonicalFile()).toString());
+                            return;
+                        }
+                    }
+                    promise.resolve(null);
+                    return;
+                }
+                File canonical = resolveCanonicalFile(uri);
+                promise.resolve(canonical != null ? Uri.fromFile(canonical).toString() : null);
+            } catch (Exception e) {
+                promise.resolve(null);
+            }
+        });
+    }
+
+    @ReactMethod
+    public void fileExists(String uriString, Promise promise) {
+        ioExecutor.execute(() -> {
+            try {
+                if (uriString == null || uriString.isEmpty()) {
+                    promise.resolve(false);
+                    return;
+                }
+                Uri uri = Uri.parse(uriString);
+                if ("file".equals(uri.getScheme())) {
+                    String path = uri.getPath();
+                    if (path == null || path.isEmpty()) {
+                        promise.resolve(false);
+                        return;
+                    }
+                    File file = new File(path);
+                    promise.resolve(file.exists() && file.isFile() && file.canRead());
+                    return;
+                }
+                if ("content".equals(uri.getScheme())) {
+                    ContentResolver resolver = getReactApplicationContext().getContentResolver();
+                    try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r")) {
+                        promise.resolve(pfd != null);
+                    } catch (Exception e) {
+                        promise.resolve(false);
+                    }
+                    return;
+                }
+                promise.resolve(false);
+            } catch (Exception e) {
+                promise.resolve(false);
             }
         });
     }
@@ -708,26 +782,150 @@ public class XpiderStorageModule extends ReactContextBaseJavaModule implements A
         String name,
         boolean hasVerifiedPersistableGrant
     ) {
+        Uri effectiveUri = uri;
         String sourceType;
+        String folderName = "Opened Files";
+        long size = 0L;
+        long lastMod = 0L;
+
         if ("file".equals(uri.getScheme())) {
             sourceType = SOURCE_LEGACY_FILE;
-        } else if (hasVerifiedPersistableGrant) {
-            sourceType = SOURCE_SAF_PERSISTABLE;
+            if (uri.getPath() != null) {
+                File f = new File(uri.getPath());
+                if (f.exists() && f.isFile()) {
+                    try {
+                        File canonical = f.getCanonicalFile();
+                        effectiveUri = Uri.fromFile(canonical);
+                        size = canonical.length();
+                        lastMod = canonical.lastModified();
+                        File parent = canonical.getParentFile();
+                        if (parent != null && !parent.getName().isEmpty()) {
+                            folderName = parent.getName();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
         } else {
-            sourceType = SOURCE_TEMP_SESSION;
+            File canonical = resolveCanonicalFile(uri);
+            if (canonical != null) {
+                effectiveUri = Uri.fromFile(canonical);
+                sourceType = SOURCE_LEGACY_FILE;
+                size = canonical.length();
+                lastMod = canonical.lastModified();
+                File parent = canonical.getParentFile();
+                if (parent != null && !parent.getName().isEmpty()) {
+                    folderName = parent.getName();
+                }
+            } else if (hasVerifiedPersistableGrant) {
+                sourceType = SOURCE_SAF_PERSISTABLE;
+            } else {
+                sourceType = SOURCE_TEMP_SESSION;
+            }
         }
 
-        long size = resolveFileSize(resolver, uri);
-        long lastMod = resolveLastModified(resolver, uri);
+        if (size <= 0L) {
+            size = resolveFileSize(resolver, uri);
+        }
+        if (lastMod <= 0L) {
+            lastMod = resolveLastModified(resolver, uri);
+        }
 
         WritableMap fileMap = Arguments.createMap();
-        fileMap.putString("uri", uri.toString());
+        fileMap.putString("uri", effectiveUri.toString());
         fileMap.putString("name", name);
         fileMap.putDouble("sizeBytes", (double) size);
         fileMap.putDouble("lastModified", (double) lastMod);
-        fileMap.putString("folderName", "Opened Files");
+        fileMap.putString("folderName", folderName);
         fileMap.putString("sourceType", sourceType);
         return fileMap;
+    }
+
+    @Nullable
+    private File resolveCanonicalFile(Uri uri) {
+        if (!"content".equals(uri.getScheme())) {
+            return null;
+        }
+        String authority = uri.getAuthority();
+        if (authority == null) {
+            return null;
+        }
+
+        try {
+            if ("com.android.externalstorage.documents".equals(authority)) {
+                if (!DocumentsContract.isDocumentUri(getReactApplicationContext(), uri)) {
+                    return null;
+                }
+                String docId = DocumentsContract.getDocumentId(uri);
+                if (docId == null) {
+                    return null;
+                }
+                int colon = docId.indexOf(':');
+                if (colon <= 0) {
+                    return null;
+                }
+                String volumeId = docId.substring(0, colon);
+                String relPath = docId.substring(colon + 1);
+                if (relPath.isEmpty()) {
+                    return null;
+                }
+
+                File baseDir = resolveVolumeBaseDir(volumeId);
+                if (baseDir == null) {
+                    return null;
+                }
+                File baseCanonical = baseDir.getCanonicalFile();
+                File candidate = new File(baseCanonical, relPath).getCanonicalFile();
+                String basePath = baseCanonical.getPath();
+                String candidatePath = candidate.getPath();
+                if (!candidatePath.startsWith(basePath + File.separator)) {
+                    return null;
+                }
+                if (candidate.exists() && candidate.isFile() && candidate.canRead()) {
+                    return candidate;
+                }
+                return null;
+            }
+
+            if ("com.android.providers.downloads.documents".equals(authority)) {
+                if (!DocumentsContract.isDocumentUri(getReactApplicationContext(), uri)) {
+                    return null;
+                }
+                String docId = DocumentsContract.getDocumentId(uri);
+                if (docId != null && docId.startsWith("raw:")) {
+                    File rawFile = new File(docId.substring(4)).getCanonicalFile();
+                    if (rawFile.exists() && rawFile.isFile() && rawFile.canRead()) {
+                        return rawFile;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    @Nullable
+    private File resolveVolumeBaseDir(String volumeId) {
+        if ("primary".equalsIgnoreCase(volumeId)) {
+            return Environment.getExternalStorageDirectory();
+        }
+        try {
+            StorageManager sm = (StorageManager) getReactApplicationContext()
+                .getSystemService(Context.STORAGE_SERVICE);
+            if (sm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                List<StorageVolume> volumes = sm.getStorageVolumes();
+                for (StorageVolume vol : volumes) {
+                    if (vol != null
+                        && Environment.MEDIA_MOUNTED.equals(vol.getState())
+                        && volumeId.equalsIgnoreCase(vol.getUuid())) {
+                        return vol.getDirectory();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        File fallback = new File("/storage/" + volumeId);
+        return fallback.exists() && fallback.isDirectory() ? fallback : null;
     }
 
     private void emitOrQueueExternalFile(WritableMap fileMap) {

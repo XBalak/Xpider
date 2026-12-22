@@ -17,7 +17,6 @@ import {
   TYPOGRAPHY,
 } from '../theme/tokens';
 import { useXpiderStore } from '../store/useXpiderStore';
-import { formatFileSize } from '../services/formatUtils';
 import { HelpScreen } from './HelpScreen';
 import { AboutScreen } from './AboutScreen';
 
@@ -31,13 +30,6 @@ export function SettingsScreen() {
   const readingDirection = useXpiderStore(
     state => state.preferences.readingDirection,
   );
-  const storageMode = useXpiderStore(state => state.storageMode);
-  const storagePermissionGranted = useXpiderStore(
-    state => state.storagePermissionGranted,
-  );
-  const watchedFolders = useXpiderStore(state => state.watchedFolders);
-  const itemsCount = useXpiderStore(state => state.items.length);
-  const cacheUsageBytes = useXpiderStore(state => state.cacheUsageBytes);
 
   const setTheme = useXpiderStore(state => state.setTheme);
   const setFollowSystemDark = useXpiderStore(
@@ -46,20 +38,8 @@ export function SettingsScreen() {
   const setWarmthLevel = useXpiderStore(state => state.setWarmthLevel);
   const setDimnessLevel = useXpiderStore(state => state.setDimnessLevel);
   const setReadingDirection = useXpiderStore(state => state.setReadingDirection);
-  const requestStoragePermissionAndScan = useXpiderStore(
-    state => state.requestStoragePermissionAndScan,
-  );
-  const addWatchedFolder = useXpiderStore(state => state.addWatchedFolder);
-  const removeWatchedFolder = useXpiderStore(state => state.removeWatchedFolder);
-  const pickAndOpenCbrFile = useXpiderStore(state => state.pickAndOpenCbrFile);
-  const refreshCacheUsage = useXpiderStore(state => state.refreshCacheUsage);
-  const clearCache = useXpiderStore(state => state.clearCache);
 
   const [subScreen, setSubScreen] = useState<SettingsSubScreen>('NONE');
-
-  useEffect(() => {
-    refreshCacheUsage().catch(() => {});
-  }, [refreshCacheUsage]);
 
   useEffect(() => {
     if (subScreen === 'NONE') {
@@ -270,115 +250,6 @@ export function SettingsScreen() {
             { backgroundColor: theme.surface, borderColor: theme.border },
           ]}
         >
-          <Text style={[styles.rowDesc, { color: theme.textSecondary }]}>
-            {itemsCount} {itemsCount === 1 ? '.cbr comic' : '.cbr comics'}{' '}
-            indexed offline.
-            {storageMode === 'LEGACY_PERMISSION'
-              ? storagePermissionGranted
-                ? ' Storage permission is granted.'
-                : ' Tap below to allow automatic storage scan.'
-              : storageMode === 'ALL_FILES_ACCESS'
-                ? storagePermissionGranted
-                  ? ' All Files Access is enabled for automatic device scanning.'
-                  : ' Enable All Files Access to auto-scan your phone, or pick folders manually.'
-                : ' Add folders directly with Android’s folder sheet.'}
-          </Text>
-
-          {watchedFolders.map(folder => (
-            <View
-              key={folder.id}
-              style={[styles.folderRow, { borderColor: theme.border }]}
-            >
-              <View style={styles.rowCopy}>
-                <Text style={[styles.rowTitle, { color: theme.textPrimary }]}>
-                  {folder.displayName}
-                </Text>
-                <Text style={[styles.rowDesc, { color: theme.textSecondary }]}>
-                  {folder.fileCount} .cbr{' '}
-                  {folder.fileCount === 1 ? 'file' : 'files'}
-                </Text>
-              </View>
-              <Pressable
-                onPress={() => removeWatchedFolder(folder.id)}
-                style={styles.removeBtn}
-              >
-                <Text style={{ color: theme.stopper, fontWeight: '600', fontSize: 12 }}>
-                  Remove
-                </Text>
-              </Pressable>
-            </View>
-          ))}
-
-          {(storageMode === 'LEGACY_PERMISSION' ||
-            storageMode === 'ALL_FILES_ACCESS') &&
-          !storagePermissionGranted ? (
-            <Pressable
-              onPress={() => requestStoragePermissionAndScan()}
-              style={[styles.outlineBtn, { borderColor: theme.accent }]}
-            >
-              <Text style={[styles.outlineBtnText, { color: theme.accent }]}>
-                {storageMode === 'ALL_FILES_ACCESS'
-                  ? 'Allow All Files Access'
-                  : 'Allow Storage Permission'}
-              </Text>
-            </Pressable>
-          ) : null}
-
-          <Pressable
-            onPress={() => addWatchedFolder()}
-            style={[styles.outlineBtn, { borderColor: theme.accent }]}
-          >
-            <Text style={[styles.outlineBtnText, { color: theme.accent }]}>
-              + Add Folder Manually
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => pickAndOpenCbrFile()}
-            style={[styles.outlineBtn, { borderColor: theme.border }]}
-          >
-            <Text style={[styles.outlineBtnText, { color: theme.textPrimary }]}>
-              Open Single .cbr File
-            </Text>
-          </Pressable>
-
-          <View style={[styles.divider, { backgroundColor: theme.border }]} />
-
-          <View style={styles.row}>
-            <View style={styles.rowCopy}>
-              <Text style={[styles.rowTitle, { color: theme.textPrimary }]}>
-                Temporary Cache
-              </Text>
-              <Text style={[styles.rowDesc, { color: theme.textSecondary }]}>
-                {cacheUsageBytes > 0 ? formatFileSize(cacheUsageBytes) : '0 B'} / 550 MB auto-managed (never deletes your comics)
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => {
-                clearCache().catch(() => {});
-              }}
-              style={[styles.pillToggle, { backgroundColor: theme.surfaceElevated }]}
-            >
-              <Text
-                style={{
-                  color: theme.textPrimary,
-                  fontWeight: '700',
-                  fontSize: 12,
-                }}
-              >
-                Clear
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        <View
-          style={[
-            styles.card,
-            styles.sectionSpacer,
-            { backgroundColor: theme.surface, borderColor: theme.border },
-          ]}
-        >
           <Pressable
             onPress={() => setSubScreen('HELP')}
             accessibilityRole="button"
@@ -521,19 +392,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: RADII.pill,
-  },
-  folderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: RADII.md,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  removeBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
   },
   outlineBtn: {
     borderWidth: 1,

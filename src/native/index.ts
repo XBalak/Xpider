@@ -32,6 +32,12 @@ function createUnavailableStorageStub(): StorageSourceModule {
     async releaseFolderPermission() {
       return;
     },
+    async resolveCanonicalUri() {
+      return null;
+    },
+    async fileExists() {
+      return true;
+    },
     async deleteManagedFile() {
       return false;
     },
@@ -93,6 +99,8 @@ export const StorageSource: StorageSourceModule = rawStorage
       pickCbrFile: () => rawStorage.pickCbrFile(),
       listEntries: (uri, recursive) => rawStorage.listEntries(uri, recursive),
       releaseFolderPermission: uri => rawStorage.releaseFolderPermission(uri),
+      resolveCanonicalUri: uri => rawStorage.resolveCanonicalUri(uri),
+      fileExists: uri => rawStorage.fileExists(uri),
       deleteManagedFile: uri => rawStorage.deleteManagedFile(uri),
       getInitialOpenedFile: () => rawStorage.getInitialOpenedFile(),
     }

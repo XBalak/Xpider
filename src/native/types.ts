@@ -25,6 +25,8 @@ export interface StorageSourceModule {
     recursive: boolean,
   ): Promise<FileEntryDescriptor[]>;
   releaseFolderPermission(treeUri: string): Promise<void>;
+  resolveCanonicalUri(uri: string): Promise<string | null>;
+  fileExists(uri: string): Promise<boolean>;
   deleteManagedFile(uri: string): Promise<boolean>;
   getInitialOpenedFile(): Promise<FileEntryDescriptor | null>;
 }

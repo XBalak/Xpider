@@ -43,6 +43,7 @@ interface XpiderState {
   preferences: ReaderPreferences;
   activeTab: AppTab;
   activeReaderItemId: string | null;
+  missingFileItemId: string | null;
   searchOpen: boolean;
   searchQuery: string;
   sortOption: SortOption | null;
@@ -69,7 +70,9 @@ interface XpiderState {
   setSearchOpen: (open: boolean) => void;
   setSearchQuery: (query: string) => void;
 
-  openReader: (itemId: string, overridePage?: number) => void;
+  openReader: (itemId: string, overridePage?: number) => Promise<void>;
+  dismissMissingFilePrompt: () => void;
+  rescanAfterMissingFile: (itemId?: string) => Promise<void>;
   closeReader: () => void;
   updateProgress: (itemId: string, page: number) => void;
   toggleStopper: (itemId: string, page: number) => void;
@@ -116,6 +119,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
   preferences: { ...DEFAULT_PREFERENCES },
   activeTab: 'LIBRARY',
   activeReaderItemId: null,
+  missingFileItemId: null,
   searchOpen: false,
   searchQuery: '',
   sortOption: null,
@@ -199,16 +203,22 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
     const currentItems = get().items;
     const currentReadingStates = get().readingStates;
 
-    // For temporary third-party URIs (e.g. WhatsApp/Telegram), prefer opening the matching
-    // real device file if auto-scan already found it — avoids temporary URIs and duplicates.
-    let existing: ComicItem | undefined;
-    if (entry.sourceType === 'TEMP_SESSION') {
+    // Tier 1 (exact O(1)-style canonical URI match): if already in All Comics,
+    // open the existing card directly — keeps progress/stopper and moves it to Recent.
+    const exactMatch = currentItems.find(i => i.uri === entry.uri);
+    if (exactMatch && exactMatch.sourceType !== 'TEMP_SESSION') {
+      get().openReader(exactMatch.id);
+      return;
+    }
+
+    // Tier 2 (ReadEra-style fallback when Android hides the real path behind content://):
+    // match by fileName + fileSizeBytes so picking an already-listed comic never duplicates it.
+    if (entry.uri.startsWith('content://') && entry.sizeBytes > 0) {
       const targetName = entry.name.trim().toLowerCase();
       const candidates = currentItems.filter(
         i =>
           i.sourceType !== 'TEMP_SESSION' &&
           i.fileName.trim().toLowerCase() === targetName &&
-          entry.sizeBytes > 0 &&
           i.fileSizeBytes === entry.sizeBytes,
       );
       if (candidates.length > 0) {
@@ -220,11 +230,9 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
         get().openReader(candidates[0].id);
         return;
       }
-      existing = currentItems.find(i => i.uri === entry.uri);
-    } else {
-      existing = currentItems.find(i => i.uri === entry.uri);
     }
 
+    const existing = exactMatch;
     const built = buildComicItem(
       entry,
       existing?.folderId ?? SINGLE_FILE_FOLDER_ID,
@@ -341,7 +349,24 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
   setSearchOpen: searchOpen => set({ searchOpen }),
   setSearchQuery: searchQuery => set({ searchQuery }),
 
-  openReader: (itemId, overridePage) =>
+  openReader: async (itemId, overridePage) => {
+    const initial = get().items.find(i => i.id === itemId);
+    if (!initial) {
+      return;
+    }
+    if (
+      StorageSource.isNativeAvailable &&
+      initial.sourceType !== 'TEMP_SESSION'
+    ) {
+      const exists = await StorageSource.fileExists(initial.uri).catch(
+        () => false,
+      );
+      if (!exists) {
+        set({ missingFileItemId: itemId });
+        return;
+      }
+    }
+
     set(state => {
       const item = state.items.find(i => i.id === itemId);
       if (!item) {
@@ -365,9 +390,38 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       persistSnapshot({ ...state, readingStates });
       return {
         activeReaderItemId: itemId,
+        missingFileItemId: null,
         readingStates,
       };
-    }),
+    });
+  },
+
+  dismissMissingFilePrompt: () => set({ missingFileItemId: null }),
+
+  rescanAfterMissingFile: async itemId => {
+    const targetId = itemId ?? get().missingFileItemId ?? undefined;
+    set(state => ({
+      missingFileItemId: null,
+      activeReaderItemId:
+        targetId && state.activeReaderItemId === targetId
+          ? null
+          : state.activeReaderItemId,
+    }));
+
+    await get().runScan();
+
+    if (targetId && StorageSource.isNativeAvailable) {
+      const remaining = get().items.find(i => i.id === targetId);
+      if (remaining && remaining.sourceType !== 'TEMP_SESSION') {
+        const stillExists = await StorageSource.fileExists(remaining.uri).catch(
+          () => false,
+        );
+        if (!stillExists) {
+          await get().removeComicItem(targetId);
+        }
+      }
+    }
+  },
 
   closeReader: () => {
     set(state => {
@@ -777,31 +831,155 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
       }
 
       const merged = mergeScannedEntries(collected, existingItems, true);
+
+      // Reconcile any legacy content:// single-file duplicates against scanned file:// items
+      // (Tier 1: canonical path match; Tier 2: fileName + fileSizeBytes fallback), preserving
+      // the furthest/most recent reading progress on the surviving file:// card.
+      const fileItemsByUri = new Map<string, ComicItem>();
+      const fileItemsByNameSize = new Map<string, ComicItem>();
+      for (const item of merged.items) {
+        if (item.uri.startsWith('file://')) {
+          fileItemsByUri.set(item.uri, item);
+          if (item.fileSizeBytes > 0) {
+            const nsKey = `${item.fileName.trim().toLowerCase()}:${item.fileSizeBytes}`;
+            if (!fileItemsByNameSize.has(nsKey)) {
+              fileItemsByNameSize.set(nsKey, item);
+            }
+          }
+        }
+      }
+
+      const duplicateRemaps = new Map<string, string>();
+      if (fileItemsByUri.size > 0) {
+        for (const item of merged.items) {
+          if (
+            !item.uri.startsWith('content://') ||
+            item.sourceType === 'TEMP_SESSION'
+          ) {
+            continue;
+          }
+          const resolvedUri = await StorageSource.resolveCanonicalUri(
+            item.uri,
+          ).catch(() => null);
+          let canonicalTarget = resolvedUri
+            ? fileItemsByUri.get(resolvedUri)
+            : undefined;
+          if (!canonicalTarget && item.fileSizeBytes > 0) {
+            const nsKey = `${item.fileName.trim().toLowerCase()}:${item.fileSizeBytes}`;
+            canonicalTarget = fileItemsByNameSize.get(nsKey);
+          }
+          if (canonicalTarget && canonicalTarget.id !== item.id) {
+            duplicateRemaps.set(item.id, canonicalTarget.id);
+          }
+        }
+      }
+
       retriedCoverIds.clear();
-      const summary: ScanSummary = {
-        scannedAt: Date.now(),
-        totalFilesFound: merged.totalFound,
-        errors,
-      };
 
       set(state => {
+        let nextItems = merged.items;
+        let nextReadingStates = state.readingStates;
+        let nextActiveReaderId = state.activeReaderItemId;
+
+        if (duplicateRemaps.size > 0) {
+          const itemUpdates = new Map<string, ComicItem>();
+          const byId = new Map<string, ComicItem>();
+          for (const it of nextItems) {
+            byId.set(it.id, it);
+          }
+          nextReadingStates = { ...state.readingStates };
+
+          for (const [dupId, targetId] of duplicateRemaps.entries()) {
+            const dupItem = byId.get(dupId);
+            const targetItem = itemUpdates.get(targetId) ?? byId.get(targetId);
+            if (!targetItem) {
+              continue;
+            }
+            const nextPageCount =
+              targetItem.pageCount > 0
+                ? targetItem.pageCount
+                : dupItem?.pageCount ?? 0;
+            const nextCoverPath =
+              targetItem.coverCachePath ?? dupItem?.coverCachePath;
+            itemUpdates.set(targetId, {
+              ...targetItem,
+              pageCount: nextPageCount,
+              coverCachePath: nextCoverPath,
+            });
+
+            const dupReading = nextReadingStates[dupId];
+            const targetReading = nextReadingStates[targetId];
+            if (dupReading) {
+              const mergedPage = Math.max(
+                dupReading.currentPage,
+                targetReading?.currentPage ?? 1,
+              );
+              const clampedPage =
+                nextPageCount > 0
+                  ? clamp(mergedPage, 1, nextPageCount)
+                  : mergedPage;
+              nextReadingStates[targetId] = {
+                itemId: targetId,
+                currentPage: clampedPage,
+                scrollProgress:
+                  nextPageCount > 0
+                    ? clamp(clampedPage / nextPageCount, 0, 1)
+                    : Math.max(
+                        dupReading.scrollProgress,
+                        targetReading?.scrollProgress ?? 0,
+                      ),
+                stopperPage:
+                  targetReading?.stopperPage ?? dupReading.stopperPage ?? null,
+                lastReadAt: Math.max(
+                  dupReading.lastReadAt,
+                  targetReading?.lastReadAt ?? 0,
+                ),
+                isCompleted:
+                  nextPageCount > 0
+                    ? clampedPage >= nextPageCount
+                    : Boolean(
+                        targetReading?.isCompleted || dupReading.isCompleted,
+                      ),
+              };
+              delete nextReadingStates[dupId];
+            }
+            if (nextActiveReaderId === dupId) {
+              nextActiveReaderId = targetId;
+            }
+          }
+
+          nextItems = nextItems
+            .filter(it => !duplicateRemaps.has(it.id))
+            .map(it => itemUpdates.get(it.id) ?? it);
+        }
+
+        const summary: ScanSummary = {
+          scannedAt: Date.now(),
+          totalFilesFound: nextItems.length,
+          errors,
+        };
+
         persistSnapshot({
           ...state,
           watchedFolders: updatedFolders,
-          items: merged.items,
+          items: nextItems,
+          readingStates: nextReadingStates,
         });
         return {
           isScanning: false,
           watchedFolders: updatedFolders,
-          items: merged.items,
+          items: nextItems,
+          readingStates: nextReadingStates,
+          activeReaderItemId: nextActiveReaderId,
           lastScanSummary: summary,
           noticeMessage: errors.length > 0 ? errors[0] : null,
         };
       });
 
-      if (merged.items.length > 0 && !isHydratingCovers) {
+      const finalItems = get().items;
+      if (finalItems.length > 0 && !isHydratingCovers) {
         isHydratingCovers = true;
-        hydrateComicsMetadata(merged.items, (itemId, metadata) => {
+        hydrateComicsMetadata(finalItems, (itemId, metadata) => {
           get().updateItemMetadata(itemId, metadata);
         })
           .catch(() => {})
