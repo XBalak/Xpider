@@ -246,7 +246,7 @@ export const useXpiderStore = create<XpiderState>((set, get) => ({
     set(state => {
       const preferences = {
         ...state.preferences,
-        warmthLevel: clamp(level, 0, 0.4),
+        warmthLevel: Math.round(clamp(level, 0, 0.4) * 1000) / 1000,
       };
       persistSnapshot({ ...state, preferences });
       return { preferences };

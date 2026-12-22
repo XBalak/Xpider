@@ -153,7 +153,7 @@ export function SettingsScreen() {
             </View>
             <View style={styles.stepper}>
               <Pressable
-                onPress={() => setWarmthLevel(warmthLevel - 0.06)}
+                onPress={() => setWarmthLevel(warmthLevel - 0.02)}
                 style={[
                   styles.stepBtn,
                   { backgroundColor: theme.surfaceElevated },
@@ -164,7 +164,7 @@ export function SettingsScreen() {
                 </Text>
               </Pressable>
               <Pressable
-                onPress={() => setWarmthLevel(warmthLevel + 0.06)}
+                onPress={() => setWarmthLevel(warmthLevel + 0.02)}
                 style={[
                   styles.stepBtn,
                   { backgroundColor: theme.surfaceElevated },

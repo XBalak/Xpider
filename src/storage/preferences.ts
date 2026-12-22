@@ -4,8 +4,8 @@ import { PersistedAppState, ReaderPreferences } from '../types/models';
 const STATE_KEY = 'xpider_cbr_state_v1';
 
 export const DEFAULT_PREFERENCES: ReaderPreferences = {
-  themeId: 'daylight',
-  followSystemDark: true,
+  themeId: 'sepia',
+  followSystemDark: false,
   warmthLevel: 0.04,
   dimnessLevel: 0,
   readingDirection: 'LTR',

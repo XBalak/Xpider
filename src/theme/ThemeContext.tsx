@@ -12,9 +12,9 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: THEMES.daylight,
-  effectiveThemeId: 'daylight',
-  warmthLevel: 0.06,
+  theme: THEMES.sepia,
+  effectiveThemeId: 'sepia',
+  warmthLevel: 0.04,
   dimnessLevel: 0,
 });
 
