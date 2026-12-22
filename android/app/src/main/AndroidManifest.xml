@@ -1,0 +1,64 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Zero INTERNET permission in release builds: Xpider is 100% offline & ad-free.
+         Debug builds declare INTERNET in src/debug/AndroidManifest.xml for Metro only. -->
+
+    <!-- Traditional runtime permission popup on Android 10 and below (API 24-29).
+         Android 11+ uses the simple built-in folder/file picker with no Settings redirect. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
+    <application
+      android:name=".MainApplication"
+      android:label="@string/app_name"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:allowBackup="false"
+      android:requestLegacyExternalStorage="true"
+      android:theme="@style/AppTheme"
+      android:usesCleartextTraffic="${usesCleartextTraffic}"
+      android:supportsRtl="true">
+      <activity
+        android:name=".MainActivity"
+        android:label="@string/app_name"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+
+        <!-- "Open With Xpider" strictly for .cbr comic files -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            <data android:mimeType="application/x-cbr" />
+            <data android:mimeType="application/vnd.comicbook-rar" />
+        </intent-filter>
+
+        <!-- Fallback for file managers/WhatsApp/Telegram labeling .cbr as rar or octet-stream -->
+        <intent-filter>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="content" />
+            <data android:scheme="file" />
+            <data android:host="*" />
+            <data android:mimeType="application/x-rar-compressed" />
+            <data android:mimeType="application/vnd.rar" />
+            <data android:mimeType="application/octet-stream" />
+            <data android:pathPattern=".*\\.cbr" />
+            <data android:pathPattern=".*\\.CBR" />
+            <data android:pathPattern=".*\\..*\\.cbr" />
+            <data android:pathPattern=".*\\..*\\.CBR" />
+            <data android:pathPattern=".*\\..*\\..*\\.cbr" />
+            <data android:pathPattern=".*\\..*\\..*\\.CBR" />
+        </intent-filter>
+      </activity>
+    </application>
+</manifest>

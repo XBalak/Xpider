@@ -1,0 +1,51 @@
+# OSX
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.yarn/
+
+# Testing
+coverage/
+
+# Metro / Bundle artifacts
+.metro-health-check*
+*.jsbundle
+*.jsbundle.map
+
+# Android / Gradle / Native C++ build outputs
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/app/.cxx/
+android/local.properties
+android/.idea/
+*.hprof
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+
+# Keystores (keep debug.keystore for local dev)
+*.keystore
+*.jks
+!android/app/debug.keystore
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Misc logs & temp files
+*.log
+*.tmp

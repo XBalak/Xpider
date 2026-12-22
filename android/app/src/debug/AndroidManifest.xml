@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Used only during local development to connect to Metro bundler -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>
