@@ -37,7 +37,7 @@ export function FloatingResumeBubble({
       ]}
     >
       <View style={styles.thumbWrap}>
-        <BookCoverArt item={item} compact showBadge={false} />
+        <BookCoverArt item={item} compact />
       </View>
 
       {!collapsed ? (

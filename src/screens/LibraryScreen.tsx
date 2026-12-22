@@ -214,6 +214,7 @@ export function LibraryScreen() {
     needsSourceSetup &&
     !hasSeenStoragePrompt;
   const filterIconColor = filterRowOpen ? theme.accent : theme.textPrimary;
+  const searchIconColor = searchOpen ? theme.accent : theme.textPrimary;
   const effectiveFilterBottomY = Math.max(
     filterRowBottomY,
     toolbarBottomY + 42,
@@ -270,6 +271,9 @@ export function LibraryScreen() {
                 setSearchOpen(true);
               }
             }}
+            accessibilityRole="button"
+            accessibilityLabel={searchOpen ? 'Close search' : 'Search comics'}
+            accessibilityState={{ expanded: searchOpen }}
             style={[
               styles.iconPill,
               styles.iconPillSquare,
@@ -279,26 +283,105 @@ export function LibraryScreen() {
               },
             ]}
           >
-            <Text
-              style={[
-                styles.iconPillText,
-                { color: searchOpen ? theme.accent : theme.textPrimary },
-              ]}
-            >
-              ⌕
-            </Text>
+            <View style={styles.searchIcon}>
+              <View
+                style={[styles.searchLens, { borderColor: searchIconColor }]}
+              />
+              <View
+                style={[
+                  styles.searchHandle,
+                  { backgroundColor: searchIconColor },
+                ]}
+              />
+            </View>
           </Pressable>
           <Pressable
             onPress={() => setViewMode(viewMode === 'GRID' ? 'LIST' : 'GRID')}
+            accessibilityRole="button"
+            accessibilityLabel={
+              viewMode === 'GRID'
+                ? 'Switch to list view'
+                : 'Switch to grid view'
+            }
             style={[
               styles.iconPill,
               styles.iconPillSquare,
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
-            <Text style={[styles.iconPillText, { color: theme.textPrimary }]}>
-              {viewMode === 'GRID' ? '≡' : '⊞'}
-            </Text>
+            {viewMode === 'GRID' ? (
+              <View style={styles.listIcon}>
+                <View
+                  style={[
+                    styles.listIconCard,
+                    { borderColor: theme.textPrimary },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.listIconThumb,
+                      { backgroundColor: theme.textPrimary },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.listIconBar,
+                      { backgroundColor: theme.textPrimary },
+                    ]}
+                  />
+                </View>
+                <View
+                  style={[
+                    styles.listIconCard,
+                    { borderColor: theme.textPrimary },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.listIconThumb,
+                      { backgroundColor: theme.textPrimary },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.listIconBar,
+                      { backgroundColor: theme.textPrimary },
+                    ]}
+                  />
+                </View>
+              </View>
+            ) : (
+              <View style={styles.gridIcon}>
+                <View style={styles.gridIconRow}>
+                  <View
+                    style={[
+                      styles.gridIconCell,
+                      { borderColor: theme.textPrimary },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.gridIconCell,
+                      { borderColor: theme.textPrimary },
+                    ]}
+                  />
+                </View>
+                <View style={styles.gridIconRow}>
+                  <View
+                    style={[
+                      styles.gridIconCell,
+                      { borderColor: theme.textPrimary },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.gridIconCell,
+                      { borderColor: theme.textPrimary },
+                    ]}
+                  />
+                </View>
+              </View>
+            )}
           </Pressable>
         </View>
       </View>
@@ -308,7 +391,7 @@ export function LibraryScreen() {
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Search .cbr comics..."
+            placeholder="Search comic..."
             placeholderTextColor={theme.textSecondary}
             style={[
               styles.searchInput,
@@ -1070,8 +1153,8 @@ const styles = StyleSheet.create({
     flexShrink: 0,
   },
   iconPill: {
-    minHeight: 38,
-    minWidth: 38,
+    minHeight: 44,
+    minWidth: 44,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: RADII.pill,
@@ -1086,7 +1169,73 @@ const styles = StyleSheet.create({
     minWidth: 74,
   },
   iconPillSquare: {
-    paddingHorizontal: 10,
+    width: 44,
+    height: 44,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+  },
+  searchIcon: {
+    width: 20,
+    height: 20,
+    position: 'relative',
+  },
+  searchLens: {
+    position: 'absolute',
+    top: 1.5,
+    left: 1.5,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2,
+  },
+  searchHandle: {
+    position: 'absolute',
+    top: 14,
+    left: 11.5,
+    width: 7,
+    height: 2,
+    borderRadius: 1,
+    transform: [{ rotate: '45deg' }],
+  },
+  listIcon: {
+    width: 19,
+    height: 18,
+    justifyContent: 'space-between',
+  },
+  listIconCard: {
+    width: 19,
+    height: 8,
+    borderRadius: 2.2,
+    borderWidth: 1.5,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 2,
+    gap: 2,
+  },
+  listIconThumb: {
+    width: 3,
+    height: 3,
+    borderRadius: 0.6,
+  },
+  listIconBar: {
+    flex: 1,
+    height: 1.5,
+    borderRadius: 0.75,
+  },
+  gridIcon: {
+    width: 18,
+    height: 18,
+    justifyContent: 'space-between',
+  },
+  gridIconRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  gridIconCell: {
+    width: 8,
+    height: 8,
+    borderRadius: 2,
+    borderWidth: 1.8,
   },
   iconPillText: {
     fontSize: 13,

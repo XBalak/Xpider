@@ -434,6 +434,8 @@ export function ReaderScreen() {
         >
           <Pressable
             onPress={closeReader}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Library"
             style={[
               styles.topPill,
               {
@@ -442,9 +444,9 @@ export function ReaderScreen() {
               },
             ]}
           >
-            <Text style={[styles.topPillText, { color: theme.textPrimary }]}>
-              ‹ Library
-            </Text>
+            <View
+              style={[styles.backChevron, { borderColor: theme.textPrimary }]}
+            />
           </Pressable>
 
           {showStopperJump && readingState.stopperPage ? (
@@ -891,14 +893,21 @@ const styles = StyleSheet.create({
     zIndex: 12,
   },
   topPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    width: 40,
+    height: 40,
     borderRadius: RADII.pill,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  topPillText: {
-    fontSize: 13,
-    fontWeight: '600',
+  backChevron: {
+    width: 10,
+    height: 10,
+    left: 3,
+    borderLeftWidth: 2,
+    borderBottomWidth: 2,
+    borderBottomLeftRadius: 1.5,
+    transform: [{ rotate: '45deg' }],
   },
   jumpChip: {
     paddingHorizontal: 12,
